@@ -109,6 +109,14 @@ public class MeleeUIMobileTouchTest {
 	}
 
 	@Test
+	public void tappedMobileSkillsKeepTheClassicTargetCommandPending() {
+		assertTrue(MeleeUIMobile.shouldKeepClassicTargetPending(true, false, true));
+		assertFalse(MeleeUIMobile.shouldKeepClassicTargetPending(true, true, true));
+		assertFalse(MeleeUIMobile.shouldKeepClassicTargetPending(true, false, false));
+		assertFalse(MeleeUIMobile.shouldKeepClassicTargetPending(false, false, true));
+	}
+
+	@Test
 	public void classicHudShiftButtonDefaultsToTheTopRight() {
 		assertTrue(MeleeUIMobile.defaultShiftCenterX(1000, 1000) > 500);
 		assertTrue(MeleeUIMobile.defaultShiftCenterY(1000, 1000) > 500);

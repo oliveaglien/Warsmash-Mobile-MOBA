@@ -1527,6 +1527,7 @@ final class MeleeUIMobile {
 		case ITEM:
 		case EXTRA:
 		case UNIT_SKILL: {
+			boolean waitForTargetClick = false;
 			final float[] aim = aimOffset();
 			if (this.infoHeldShown && (aim == null)) {
 				// Long press inspected the skill/item without swiping: dismiss without casting or consuming it.
@@ -1558,7 +1559,7 @@ final class MeleeUIMobile {
 			}
 			// A skill that needs a target waits for it: an aimed one gets the point aimed at, a tapped one the next
 			// tap on the map.
-			if (this.aimDescriptionFailed && (this.ui.activeCommand != null)) {
+			if (this.aimDescriptionFailed && (aim != null) && (this.ui.activeCommand != null)) {
 				refuseAimCast();
 			}
 			else if ((aim != null) && (this.ui.activeCommand != null)) {
@@ -1595,7 +1596,13 @@ final class MeleeUIMobile {
 				}
 			}
 			else if ((aim == null) && (this.ui.activeCommand != null)) {
-				if ((this.aimAbility != null) && this.aimShape.isAimed()) {
+				if (shouldKeepClassicTargetPending(
+						(kind == Kind.SKILL) || (kind == Kind.UNIT_SKILL) || (kind == Kind.EXTRA), false,
+						this.ui.activeCommand != null)) {
+					waitForTargetClick = true;
+					this.spellPending = false;
+				}
+				else if ((this.aimAbility != null) && this.aimShape.isAimed()) {
 					// A tap: cast on the target the priority picks in reach, as mobile MOBAs quick-cast; with none in
 					// reach, cancel targeting instead of leaving the skills disabled behind Cancel.
 					final CUnit target = quickTarget();
@@ -1620,7 +1627,7 @@ final class MeleeUIMobile {
 					this.spellPending = false;
 				}
 			}
-			if ((kind != Kind.ITEM) && (this.ui.activeCommand != null)) {
+			if ((kind != Kind.ITEM) && !waitForTargetClick && (this.ui.activeCommand != null)) {
 				// Never leave mobile skill buttons hidden/disabled in desktop targeting mode.
 				this.ui.commands.cancelActiveCommand();
 				MobileButtonFeel.refuse();
@@ -1637,6 +1644,11 @@ final class MeleeUIMobile {
 		default:
 			break;
 		}
+	}
+
+	static boolean shouldKeepClassicTargetPending(final boolean skillButton, final boolean aimed,
+			final boolean activeCommand) {
+		return skillButton && !aimed && activeCommand;
 	}
 
 	private void pressControl(final Control control) {
