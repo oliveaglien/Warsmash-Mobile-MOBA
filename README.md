@@ -70,7 +70,7 @@ When **Mobile Controls** and **MOBA mode** are enabled in Options, the desktop R
 
 | Control | How it works |
 |---|---|
-| **Move stick** (bottom-left) | Floating movement is enabled by default: start a drag in the lower-left 35% of the screen (outside clickable HUD buttons) to place its base under your thumb. It remains available over the classic HUD and moves the selected friendly, living, non-building unit (or your hero when no unit is selected). |
+| **Move stick** (bottom-left) | Floating movement is enabled by default: start a drag in the left 35% and bottom 75% of the screen (outside clickable HUD buttons) to place its base under your thumb. It remains available over the classic HUD and moves the selected friendly, living, non-building unit (or your hero when no unit is selected). |
 | **Attack button** (bottom-right) | Tap to basic-attack nearby targets; tap a unit in the world to target-lock. |
 | **Skill buttons & aim** | Tap to quick-cast, or hold and drag to aim ground/directional spells and release to fire (drag over **X** to cancel). |
 | **Skill upgrades (`+`)** | When you level up, tap the **`+`** badge on a skill icon to learn or upgrade it without opening another menu. |
@@ -78,7 +78,7 @@ When **Mobile Controls** and **MOBA mode** are enabled in Options, the desktop R
 | **Courier & TP controls** | Quick-switch to your courier or trigger courier actions (deliver, return, speed burst) and Town Portal right from the right-hand cluster. |
 | **Item Shop (`$` button)** | Browse nearby base shops and away/secret shops in one overlay, see interactive component trees with owned checkmarks, **Follow** items on a side tracker, and tap **Buy next** to purchase missing parts in order. |
 | **Chat / Type Text (`...` button)** | Available before hero selection and while the classic console is showing, so you can enter DotA mode commands as soon as the game starts. It remains available while gameplay controls are locked. |
-| **Classic HUD toggle (`HUD` button)** | Tap the arrow beside the HP/MP bar to show Warcraft's normal command console; tap it again to return to mobile controls. Long-press it to edit the mobile control layout. Drag controls to move them, select one and use **- / +** to resize, then **Save**, **Reset** (restore defaults in the editor), or **Cancel** (discard edits). Layouts are saved per profile. |
+| **Classic HUD toggle (`HUD` button)** | Tap the arrow beside the HP/MP bar to show Warcraft's normal command console; tap it again to return to mobile controls. Touch-and-hold, drag, and drop work like mouse interactions for actions such as choosing and placing buildings. Long-press the HUD button to edit the mobile control layout. Drag controls to move them, select one and use **- / +** to resize, then **Save**, **Reset** (restore defaults in the editor), or **Cancel** (discard edits). Layouts are saved per profile. |
 | **Classic HUD Shift button** | When the classic console is visible, hold **Shift** for 0.5 seconds to latch it for queued orders or unit selection; tap it once to turn the latch off. A short press is momentary. Hero-bar icons remain tappable even where they overlap the joystick's touch area. |
 | **Camera look & minimap** | Swipe the upper-right area of the screen to peek around the map, or tap the top-left minimap. Enable **Camera Swipes on Right Half Only** in Options → Gameplay to prevent left-side touches from starting camera drags. |
 
@@ -101,7 +101,7 @@ When **Mobile Controls** and **MOBA mode** are enabled in Options, the desktop R
 
 | Area | Status | Notes |
 |---|---|---|
-| Mobile MOBA HUD & touch controls | Working | Virtual stick, attack lock, drag-to-aim skills, `+` upgrades, courier wheel, and chat during hero-pick input locks |
+| Mobile MOBA HUD & touch controls | Working | Floating joystick (also available with the classic HUD open), editable per-profile layouts, classic-HUD toggle and Shift modifier, hero-bar touch priority, attack/skill/item/courier controls, and chat before hero selection |
 | Item shop & build trees | Working | Supports DotA unit shops plus custom `(shop)` / `- <gold>` recipes and paid combines |
 | Game data loading | Working | 1.27 MPQ archives, 1.31+ CASC installs, and extracted folders/ZIPs |
 | Custom AoS & hero maps | Improving | Supports building-patron hero picks (`Circle of Power`) and custom map ability fixes |
