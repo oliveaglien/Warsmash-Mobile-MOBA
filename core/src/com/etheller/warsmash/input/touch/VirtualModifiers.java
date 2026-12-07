@@ -1,15 +1,16 @@
 package com.etheller.warsmash.input.touch;
 
 /**
- * The on-screen Shift for touch play. It is held like the key: down while a finger rests on it, so orders and
- * selections given with other fingers meanwhile are queued or added.
+ * The on-screen Shift for touch play. It can be held momentarily or latched, so orders and selections given with
+ * other fingers meanwhile are queued or added.
  */
 public final class VirtualModifiers {
 	public enum ShiftState {
-		OFF, HELD
+		OFF, HELD, TOGGLED
 	}
 
-	private static volatile ShiftState shift = ShiftState.OFF;
+	private static volatile boolean shiftHeld;
+	private static volatile boolean shiftToggled;
 	private static volatile boolean penButtonShift;
 	private static volatile boolean penButtonCtrl;
 
@@ -17,11 +18,11 @@ public final class VirtualModifiers {
 	}
 
 	public static boolean isShiftDown() {
-		return (shift == ShiftState.HELD) || penButtonShift;
+		return thisShiftDown() || penButtonShift;
 	}
 
 	public static ShiftState getShiftState() {
-		return shift;
+		return shiftHeld ? ShiftState.HELD : shiftToggled ? ShiftState.TOGGLED : ShiftState.OFF;
 	}
 
 	public static boolean isControlDown() {
@@ -36,16 +37,26 @@ public final class VirtualModifiers {
 
 	/** What is held now, to give a click later the way it was meant when it was made. */
 	static int snapshot() {
-		return ((shift == ShiftState.HELD) ? 1 : 0) | (penButtonShift ? 2 : 0) | (penButtonCtrl ? 4 : 0);
+		return (shiftHeld ? 1 : 0) | (penButtonShift ? 2 : 0) | (penButtonCtrl ? 4 : 0)
+				| (shiftToggled ? 8 : 0);
 	}
 
 	static void restore(final int held) {
-		shift = (held & 1) != 0 ? ShiftState.HELD : ShiftState.OFF;
+		shiftHeld = (held & 1) != 0;
 		penButtonShift = (held & 2) != 0;
 		penButtonCtrl = (held & 4) != 0;
+		shiftToggled = (held & 8) != 0;
 	}
 
 	static void setShiftHeld(final boolean held) {
-		shift = held ? ShiftState.HELD : ShiftState.OFF;
+		shiftHeld = held;
+	}
+
+	static void setShiftToggled(final boolean toggled) {
+		shiftToggled = toggled;
+	}
+
+	private static boolean thisShiftDown() {
+		return shiftHeld || shiftToggled;
 	}
 }

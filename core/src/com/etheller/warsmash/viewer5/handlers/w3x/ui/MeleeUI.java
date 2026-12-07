@@ -906,6 +906,9 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 		this.mobile.update();
 		this.moba.update();
 		final boolean mobileLayout = MeleeUIMoba.isEnabled() && GameOptions.get().isMobileControls();
+		if (!mobileLayout) {
+			this.mobile.resetClassicHudMode();
+		}
 		final boolean hideConsole = this.mobile.hidesConsole();
 		if ((mobileLayout != this.mobileLayout) || (hideConsole != this.mobileConsoleHidden)) {
 			this.mobileLayout = mobileLayout;
@@ -1411,6 +1414,12 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 			fadingBatch.setAlphaScale(1f);
 		}
 		this.mobile.render(batch);
+		if (gameInterfaceAlpha > 0f) {
+			final ControlGroupBar classicHudShiftBar = this.groups.getClassicHudShiftBar();
+			if (classicHudShiftBar != null) {
+				classicHudShiftBar.renderShiftButton(batch);
+			}
+		}
 		// The mobile shop covers the minimap.
 		this.mobile.renderOverlay(batch);
 		if (WarsmashConstants.SHOW_FPS) {

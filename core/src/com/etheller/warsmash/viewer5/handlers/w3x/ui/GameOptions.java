@@ -29,6 +29,7 @@ public final class GameOptions {
 	private static final float[] PARTICLE_FACTORS = { 0.5f, 1.0f, 1.5f };
 	private static final float SLOWEST_SCROLL_FACTOR = 0.25f;
 	private static final float FASTEST_SCROLL_FACTOR = 4f;
+	private static final int MOBILE_CONTROL_LAYOUT_SCALE = 10000;
 	private static GameOptions current;
 
 	private final Map<String, Integer> values = new HashMap<>();
@@ -198,6 +199,54 @@ public final class GameOptions {
 
 	public void setMobileControls(final boolean value) {
 		setFlag("mobileControls", value);
+	}
+
+	/** The movement joystick appears under the thumb while held, then returns to its usual position. */
+	public boolean isFloatingJoystick() {
+		return flag("floatingJoystick", true);
+	}
+
+	public void setFloatingJoystick(final boolean value) {
+		setFlag("floatingJoystick", value);
+	}
+
+	float getMobileControlLayoutValue(final String key, final float fallback) {
+		final Integer value = this.values.get("mobileControlLayout." + key);
+		return value == null ? fallback : decodeMobileControlLayoutValue(value);
+	}
+
+	static float decodeMobileControlLayoutValue(final int value) {
+		return Math.max(0, Math.min(MOBILE_CONTROL_LAYOUT_SCALE, value)) / (float) MOBILE_CONTROL_LAYOUT_SCALE;
+	}
+
+	boolean saveMobileControlLayout(final Map<String, Integer> layout) {
+		final Map<String, Integer> previous = new HashMap<>();
+		for (final Map.Entry<String, Integer> entry : layout.entrySet()) {
+			final String optionKey = "mobileControlLayout." + entry.getKey();
+			previous.put(optionKey, this.values.get(optionKey));
+			this.values.put(optionKey, Math.max(0, Math.min(10000, entry.getValue())));
+		}
+		if (save()) {
+			return true;
+		}
+		for (final Map.Entry<String, Integer> entry : previous.entrySet()) {
+			if (entry.getValue() == null) {
+				this.values.remove(entry.getKey());
+			}
+			else {
+				this.values.put(entry.getKey(), entry.getValue());
+			}
+		}
+		return false;
+	}
+
+	/** Camera swipes may be limited to the right half to avoid accidental movement-side camera drags. */
+	public boolean isCameraRightHalfOnly() {
+		return flag("cameraRightHalfOnly", false);
+	}
+
+	public void setCameraRightHalfOnly(final boolean value) {
+		setFlag("cameraRightHalfOnly", value);
 	}
 
 	/** Which enemy the mobile controls' hero attack button and quick-cast skills pick within reach. */

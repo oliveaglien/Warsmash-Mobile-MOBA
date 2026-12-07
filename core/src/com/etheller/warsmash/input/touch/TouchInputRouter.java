@@ -17,8 +17,11 @@ import com.badlogic.gdx.InputProcessor;
 public final class TouchInputRouter {
 	private static final String LOG_TAG = "WarsmashTouch";
 	private static final int SHIFT_SLOT = 10;
+	private static final long SHIFT_TOGGLE_HOLD_MILLIS = 500;
 	private static volatile TouchInputRouter installed;
 	private int shiftPointerId = -1;
+	private long shiftDownAt;
+	private boolean shiftWasToggledAtDown;
 	/** The touches gesture recognition has had a DOWN for and not yet an UP or CANCEL. */
 	private final java.util.Set<Integer> recognizerPointers = new java.util.HashSet<>();
 
@@ -131,6 +134,9 @@ public final class TouchInputRouter {
 			this.resetRequested = false;
 			this.events.clear();
 			this.recognizerPointers.clear();
+			this.shiftPointerId = -1;
+			VirtualModifiers.setShiftHeld(false);
+			VirtualModifiers.setShiftToggled(false);
 			this.recognizer.onEvent(new PointerEvent(0, PointerEvent.Tool.UNKNOWN, PointerEvent.Action.CANCEL, 0, 0, 0,
 					0, 0, 0, this.clock.getAsLong()));
 			VirtualModifiers.setPenButtonHeld(false, this.penButton);
@@ -147,14 +153,23 @@ public final class TouchInputRouter {
 	}
 
 	/**
-	 * A finger that lands on the on-screen Shift holds it until it lifts and never reaches gesture recognition, so the
-	 * other fingers keep giving ordinary taps and drags meanwhile.
+	 * A finger on Shift is reserved from gesture recognition; a long hold latches the modifier until a later short
+	 * press clears it.
 	 */
 	private boolean handleShiftPointer(final PointerEvent event, final InputProcessor processor) {
 		if (event.pointerId == this.shiftPointerId) {
 			if ((event.action == PointerEvent.Action.UP) || (event.action == PointerEvent.Action.CANCEL)) {
 				this.shiftPointerId = -1;
 				VirtualModifiers.setShiftHeld(false);
+				if (event.action == PointerEvent.Action.CANCEL) {
+					VirtualModifiers.setShiftToggled(this.shiftWasToggledAtDown);
+				}
+				else if ((event.timeMillis - this.shiftDownAt) >= SHIFT_TOGGLE_HOLD_MILLIS) {
+					VirtualModifiers.setShiftToggled(true);
+				}
+				else if (this.shiftWasToggledAtDown) {
+					VirtualModifiers.setShiftToggled(false);
+				}
 				if (this.debugLog) {
 					Gdx.app.log(LOG_TAG, "shift released");
 				}
@@ -165,6 +180,8 @@ public final class TouchInputRouter {
 				&& (processor instanceof TouchTarget) && (((TouchTarget) processor)
 						.touchOverlaySlotAt(Math.round(event.x), Math.round(event.y)) == SHIFT_SLOT)) {
 			this.shiftPointerId = event.pointerId;
+			this.shiftDownAt = event.timeMillis;
+			this.shiftWasToggledAtDown = VirtualModifiers.getShiftState() == VirtualModifiers.ShiftState.TOGGLED;
 			VirtualModifiers.setShiftHeld(true);
 			if (this.debugLog) {
 				Gdx.app.log(LOG_TAG, "shift held");

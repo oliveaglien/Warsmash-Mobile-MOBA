@@ -85,6 +85,8 @@ final class GameOptionsDialog {
 	private CheckBoxFrame mobileControls;
 	private CheckBoxFrame mobileHaptics;
 	private CheckBoxFrame invertScreenDrag;
+	private CheckBoxFrame floatingJoystick;
+	private CheckBoxFrame cameraRightHalfOnly;
 	private GlueTextButtonFrame targetPriorityButton;
 	private int targetPriority;
 	private GlueTextButtonFrame creepPriorityButton;
@@ -276,6 +278,15 @@ final class GameOptionsDialog {
 						: (this.mobileControls != null ? "MobileControlsCheckBox"
 								: (this.newHeroBars != null ? "NewHeroBarsCheckBox" : "CinematicPortraitsCheckBox")),
 				"OPTIONS_INVERT_SCREEN_DRAG", "Invert Screen Dragging");
+		final String lastGameplayCheckBox = this.invertScreenDrag != null ? "InvertScreenDragCheckBox"
+				: this.mobileHaptics != null ? "MobileHapticsCheckBox"
+						: this.mobileControls != null ? "MobileControlsCheckBox"
+								: this.newHeroBars != null ? "NewHeroBarsCheckBox" : "CinematicPortraitsCheckBox";
+		this.floatingJoystick = addCheckBox("FloatingJoystickCheckBox", lastGameplayCheckBox,
+				"OPTIONS_FLOATING_JOYSTICK", "Floating Movement Joystick");
+		this.cameraRightHalfOnly = addCheckBox("CameraRightHalfOnlyCheckBox",
+				this.floatingJoystick != null ? "FloatingJoystickCheckBox" : lastGameplayCheckBox,
+				"OPTIONS_CAMERA_RIGHT_HALF_ONLY", "Camera Swipes on Right Half Only");
 		addTargetPriorityRow();
 		addCustomFolderRow();
 	}
@@ -302,9 +313,12 @@ final class GameOptionsDialog {
 	 * and independent Creep/Minion priority.
 	 */
 	private void addTargetPriorityRow() {
-		final UIFrame above = frame(this.invertScreenDrag != null ? "InvertScreenDragCheckBox"
-				: this.mobileHaptics != null ? "MobileHapticsCheckBox"
-						: this.mobileControls != null ? "MobileControlsCheckBox" : "CinematicPortraitsCheckBox");
+		final UIFrame above = frame(this.cameraRightHalfOnly != null ? "CameraRightHalfOnlyCheckBox"
+				: this.floatingJoystick != null ? "FloatingJoystickCheckBox"
+						: this.invertScreenDrag != null ? "InvertScreenDragCheckBox"
+								: this.mobileHaptics != null ? "MobileHapticsCheckBox"
+										: this.mobileControls != null ? "MobileControlsCheckBox"
+												: "CinematicPortraitsCheckBox");
 		if ((above == null) || !(above.getParent() instanceof AbstractUIFrame)
 				|| (this.rootFrame.getTemplates().getFrame("EscMenuButtonTemplate") == null)) {
 			return;
@@ -721,6 +735,8 @@ final class GameOptionsDialog {
 		check(this.mobileControls, options.isMobileControls());
 		check(this.mobileHaptics, options.isMobileHaptics());
 		check(this.invertScreenDrag, options.isInvertScreenDrag());
+		check(this.floatingJoystick, options.isFloatingJoystick());
+		check(this.cameraRightHalfOnly, options.isCameraRightHalfOnly());
 		this.targetPriority = options.getTargetPriority();
 		this.creepPriority = options.getCreepPriority();
 		showTargetPriority();
@@ -740,6 +756,8 @@ final class GameOptionsDialog {
 		options.setMobileControls(checked(this.mobileControls, options.isMobileControls()));
 		options.setMobileHaptics(checked(this.mobileHaptics, options.isMobileHaptics()));
 		options.setInvertScreenDrag(checked(this.invertScreenDrag, options.isInvertScreenDrag()));
+		options.setFloatingJoystick(checked(this.floatingJoystick, options.isFloatingJoystick()));
+		options.setCameraRightHalfOnly(checked(this.cameraRightHalfOnly, options.isCameraRightHalfOnly()));
 		options.setTargetPriority(this.targetPriority);
 		options.setCreepPriority(this.creepPriority);
 	}

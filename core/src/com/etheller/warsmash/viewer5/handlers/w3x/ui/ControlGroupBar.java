@@ -111,17 +111,13 @@ final class ControlGroupBar {
 	 *         Shift, {@link #PLUS_SLOT} for the plus button, -1 for none
 	 */
 	int slotAt(final int screenX, final int screenY) {
+		if (shiftSlotAt(screenX, screenY) == SHIFT_SLOT) {
+			return SHIFT_SLOT;
+		}
 		this.temp.set(screenX, screenY);
 		this.uiViewport.unproject(this.temp);
 		final float size = rowHeight();
 		final float right = columnRight();
-		final float shiftBottom = shiftBottom();
-		final float shiftX = shiftX();
-		if (TouchInputRouter.isActive() && (this.temp.x >= shiftX) && (this.temp.x <= (shiftX + shiftWidth()))
-				&& (this.temp.y >= shiftBottom)
-				&& (this.temp.y <= (shiftBottom + shiftHeight()))) {
-			return SHIFT_SLOT;
-		}
 		if ((this.temp.x > right) || (this.temp.x < (right - size))) {
 			return -1;
 		}
@@ -132,6 +128,18 @@ final class ControlGroupBar {
 			}
 		}
 		return -1;
+	}
+
+	int shiftSlotAt(final int screenX, final int screenY) {
+		if (!TouchInputRouter.isActive()) {
+			return -1;
+		}
+		this.temp.set(screenX, screenY);
+		this.uiViewport.unproject(this.temp);
+		final float shiftBottom = shiftBottom();
+		final float shiftX = shiftX();
+		return (this.temp.x >= shiftX) && (this.temp.x <= (shiftX + shiftWidth()))
+				&& (this.temp.y >= shiftBottom) && (this.temp.y <= (shiftBottom + shiftHeight())) ? SHIFT_SLOT : -1;
 	}
 
 	/** Group number used by the keyboard for a slot: slots 0..8 are keys 1..9, slot 9 is key 0. */
@@ -167,11 +175,15 @@ final class ControlGroupBar {
 				batch.draw(this.plusIcon, x, bottom, size, size);
 			}
 		}
+		renderShiftButton(batch);
+		font.setColor(Color.WHITE);
+	}
+
+	void renderShiftButton(final SpriteBatch batch) {
 		if (!TouchInputRouter.isActive()) {
-			font.setColor(Color.WHITE);
 			return;
 		}
-		final boolean shiftHeld = VirtualModifiers.getShiftState() == ShiftState.HELD;
+		final boolean shiftHeld = VirtualModifiers.getShiftState() != ShiftState.OFF;
 		final float shiftBottom = shiftBottom();
 		final float shiftWidth = shiftWidth();
 		final float shiftHeight = shiftHeight();
@@ -185,7 +197,6 @@ final class ControlGroupBar {
 		drawCentered(batch, this.shiftFont, "Shift", shiftHeld ? TEXT_HIGHLIGHT : TEXT, shiftX, shiftBottom, shiftWidth,
 				shiftHeight);
 		this.shiftFont.setColor(Color.WHITE);
-		font.setColor(Color.WHITE);
 	}
 
 	private void drawShadowed(final SpriteBatch batch, final BitmapFont font, final String text, final float x,

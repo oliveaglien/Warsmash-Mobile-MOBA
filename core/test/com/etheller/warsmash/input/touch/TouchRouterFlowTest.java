@@ -24,6 +24,7 @@ class TouchRouterFlowTest {
 		final List<String> calls = new ArrayList<>();
 		PointKind kind = PointKind.GROUND;
 		boolean orderable = true;
+		boolean shiftButtonAtTouch;
 
 		private static String name(final int button) {
 			return button == Input.Buttons.LEFT ? "L" : button == Input.Buttons.RIGHT ? "R"
@@ -126,7 +127,7 @@ class TouchRouterFlowTest {
 
 		@Override
 		public int touchOverlaySlotAt(final int screenX, final int screenY) {
-			return -1;
+			return this.shiftButtonAtTouch ? 10 : -1;
 		}
 
 		@Override
@@ -185,6 +186,8 @@ class TouchRouterFlowTest {
 	void tearDown() {
 		Gdx.input = this.savedInput;
 		TouchInputRouter.install(null);
+		VirtualModifiers.setShiftHeld(false);
+		VirtualModifiers.setShiftToggled(false);
 		VirtualModifiers.setPenButtonHeld(false, PenButton.SHIFT);
 	}
 
@@ -311,6 +314,33 @@ class TouchRouterFlowTest {
 		finger(PointerEvent.Action.DOWN, 1200);
 		finger(PointerEvent.Action.UP, 1250);
 		assertEquals(List.of("downL", "upL", "downL", "upL"), this.screen.calls);
+	}
+
+	@Test
+	void holdingShiftLatchesItAndTheNextTapTurnsItOff() {
+		start(ControlScheme.TOUCH, TouchStyle.TAP_HOLD, PenButton.SHIFT);
+		this.screen.shiftButtonAtTouch = true;
+		send(PointerEvent.Tool.FINGER, PointerEvent.Action.DOWN, 10, 10, 0, 1000);
+		assertTrue(VirtualModifiers.isShiftDown());
+		send(PointerEvent.Tool.FINGER, PointerEvent.Action.UP, 10, 10, 0, 1500);
+		assertEquals(VirtualModifiers.ShiftState.TOGGLED, VirtualModifiers.getShiftState());
+
+		send(PointerEvent.Tool.FINGER, PointerEvent.Action.DOWN, 10, 10, 0, 1600);
+		send(PointerEvent.Tool.FINGER, PointerEvent.Action.UP, 10, 10, 0, 1650);
+		assertFalse(VirtualModifiers.isShiftDown());
+	}
+
+	@Test
+	void shortShiftPressIsMomentaryAndCancelDoesNotLatchIt() {
+		start(ControlScheme.TOUCH, TouchStyle.TAP_HOLD, PenButton.SHIFT);
+		this.screen.shiftButtonAtTouch = true;
+		send(PointerEvent.Tool.FINGER, PointerEvent.Action.DOWN, 10, 10, 0, 1000);
+		send(PointerEvent.Tool.FINGER, PointerEvent.Action.UP, 10, 10, 0, 1200);
+		assertFalse(VirtualModifiers.isShiftDown());
+
+		send(PointerEvent.Tool.FINGER, PointerEvent.Action.DOWN, 10, 10, 0, 2000);
+		send(PointerEvent.Tool.FINGER, PointerEvent.Action.CANCEL, 10, 10, 0, 2600);
+		assertFalse(VirtualModifiers.isShiftDown());
 	}
 
 	private void pen(final PointerEvent.Action action, final int buttons, final long time) {

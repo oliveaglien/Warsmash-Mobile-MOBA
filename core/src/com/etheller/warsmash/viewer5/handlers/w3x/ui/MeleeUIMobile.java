@@ -1,7 +1,12 @@
 package com.etheller.warsmash.viewer5.handlers.w3x.ui;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
@@ -14,6 +19,7 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.math.Matrix4;
+import com.etheller.warsmash.input.touch.TouchInputRouter;
 import com.etheller.warsmash.util.War3ID;
 import com.etheller.warsmash.util.WarsmashConstants;
 import com.etheller.warsmash.viewer5.handlers.w3x.rendersim.RenderUnit;
@@ -53,7 +59,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CWidgetAbility
  * Touch controls for a game about one hero, in place of the console (the Mobile Controls option, with the MOBA
  * controls on). Where everything goes is {@link Control}'s table, from the layout made in the HUD layout editor.
  * <ul>
- * <li>a fixed joystick: the hero walks where it points and stops when it is let go. It waits while the hero casts,
+ * <li>a movement joystick: the hero walks where it points and stops when it is let go. It waits while the hero casts,
  * channels or is in an attack's swing, and walks anyway when it is held pushed for {@link #BUSY_OVERRIDE_NANOS};</li>
  * <li>an attack button: the hero attacks the nearest enemy it can see, or attack-moves where it stands. Pressing it
  * again while the hero already attacks a living enemy changes nothing, so tapping it never restarts a swing; with the
@@ -111,6 +117,8 @@ final class MeleeUIMobile {
 	private static final float ATTACK_SEARCH_RANGE = 800f;
 	/** A thumb this far from the joystick's middle (of its reach) takes the joystick. */
 	private static final float JOYSTICK_GRAB = 1.7f;
+	private static final float FLOATING_JOYSTICK_ZONE_WIDTH = 0.35f;
+	private static final float FLOATING_JOYSTICK_ZONE_HEIGHT = 0.75f;
 	/** How long the joystick has to be held pushed while the hero is busy before it walks anyway. */
 	private static final long BUSY_OVERRIDE_NANOS = 1_500_000_000L;
 	/** How long an order may take to reach the hero (the game steps 20 times a second, a network game later). */
@@ -128,6 +136,20 @@ final class MeleeUIMobile {
 	private static final float TARGET_PICK_SLOP = 0.085f;
 	/** How near the ground under the thumb, in the world, the attack button looks for a target at all. */
 	private static final float TARGET_PICK_REACH = 2000f;
+	private static final float HUD_TOGGLE_DEFAULT_WIDTH = 0.14f;
+	private static final float HUD_TOGGLE_DEFAULT_HEIGHT = 0.09f;
+	private static final float HUD_TOGGLE_MIN_WIDTH = 0.07f;
+	private static final float HUD_TOGGLE_MAX_WIDTH = 0.22f;
+	private static final float HUD_TOGGLE_MIN_HEIGHT = 0.045f;
+	private static final float HUD_TOGGLE_MAX_HEIGHT = 0.14f;
+	private static final float HUD_TOGGLE_MIN_SIZE = 0.07f;
+	private static final float HUD_TOGGLE_GAP = 0.02f;
+	private static final float EDITOR_TOOLBAR_WIDTH = 0.96f;
+	private static final float EDITOR_TOOLBAR_HEIGHT = 0.09f;
+	private static final float EDITOR_TOOLBAR_FROM_TOP = 0.22f;
+	private static final float EDITOR_MIN_CONTROL_SIZE = 0.04f;
+	private static final float EDITOR_MAX_CONTROL_SIZE = 0.9f;
+	private static final long HUD_EDITOR_HOLD_NANOS = 850_000_000L;
 	/** How much of an icon's edge, its baked in bevel, a round button leaves out on each side. */
 	private static final float ICON_CROP = 0.08f;
 	private static final War3ID TOWN_PORTAL = War3ID.fromString("AItp");
@@ -138,6 +160,16 @@ final class MeleeUIMobile {
 	private static final int RIGHT = 2;
 	private static final int TOP = 0;
 	private static final int BOTTOM = 1;
+	private static final int HUD_TOGGLE_LAYOUT_INDEX = Control.values().length;
+	private static final int EDITOR_TARGET_NONE = -1;
+	private static final int EDITOR_ACTION_NONE = -1;
+	private static final int EDITOR_ACTION_SAVE = 0;
+	private static final int EDITOR_ACTION_RESET = 1;
+	private static final int EDITOR_ACTION_SMALLER = 2;
+	private static final int EDITOR_ACTION_LARGER = 3;
+	private static final int EDITOR_ACTION_CANCEL = 4;
+	private static final int EDITOR_ACTION_COUNT = 5;
+	private static final String[] EDITOR_ACTION_LABELS = { "SAVE", "RESET", "-", "+", "CANCEL" };
 
 	/**
 	 * The layout: each control's middle as a distance from the screen edge it keeps to (or from the middle, plus to
@@ -262,9 +294,22 @@ final class MeleeUIMobile {
 	private final float[] cy = new float[CONTROLS.length];
 	private final float[] cw = new float[CONTROLS.length];
 	private final float[] ch = new float[CONTROLS.length];
+	private final float[] controlXNorm = new float[CONTROLS.length];
+	private final float[] controlYNorm = new float[CONTROLS.length];
+	private final float[] controlWidthNorm = new float[CONTROLS.length];
+	private final float[] controlHeightNorm = new float[CONTROLS.length];
 	private final float[] slotX = new float[ITEMS];
 	private final float[] slotY = new float[ITEMS];
 	private float slotSize;
+	private boolean controlLayoutLoaded;
+	private float hudToggleXNorm;
+	private float hudToggleYNorm;
+	private float hudToggleWidthNorm;
+	private float hudToggleHeightNorm;
+	private float hudToggleCenterX;
+	private float hudToggleCenterY;
+	private float hudToggleWidth;
+	private float hudToggleHeight;
 
 	// What the controls show now, found once a frame.
 	private final CommandCardIcon[] extraButtons = new CommandCardIcon[EXTRAS];
@@ -295,6 +340,26 @@ final class MeleeUIMobile {
 	private int swipeCandidate = Integer.MIN_VALUE;
 	private float swipeStartX;
 	private float swipeStartY;
+	private int mobileChatPointer = Integer.MIN_VALUE;
+	private int hudTogglePointer = Integer.MIN_VALUE;
+	private long hudToggleDownAt;
+	private boolean classicHudMode;
+	private boolean editingControlLayout;
+	private int editorPointer = Integer.MIN_VALUE;
+	private int editorPointerTarget = EDITOR_TARGET_NONE;
+	private int editorPointerAction = EDITOR_ACTION_NONE;
+	private int editorSelectedTarget = HUD_TOGGLE_LAYOUT_INDEX;
+	private float editorPointerOffsetX;
+	private float editorPointerOffsetY;
+	private final Set<Integer> editorIgnoredPointers = new HashSet<>();
+	private final float[] editorStartControlXNorm = new float[CONTROLS.length];
+	private final float[] editorStartControlYNorm = new float[CONTROLS.length];
+	private final float[] editorStartControlWidthNorm = new float[CONTROLS.length];
+	private final float[] editorStartControlHeightNorm = new float[CONTROLS.length];
+	private float editorStartHudToggleXNorm;
+	private float editorStartHudToggleYNorm;
+	private float editorStartHudToggleWidthNorm;
+	private float editorStartHudToggleHeightNorm;
 	/** A swipe took over a touch the map had begun; the interface drops its own handling of it once. */
 	private boolean tookOver;
 	/** An item picked up by a long press, carried under the thumb. */
@@ -345,6 +410,8 @@ final class MeleeUIMobile {
 
 	// The joystick.
 	private int joyPointer = Integer.MIN_VALUE;
+	private float joyBaseX;
+	private float joyBaseY;
 	private float joyKnobX;
 	private float joyKnobY;
 	private boolean walking;
@@ -383,14 +450,26 @@ final class MeleeUIMobile {
 	/** Whether the touch controls are shown and take touches. */
 	boolean isActive() {
 		// Off while the console is shown (a shop or a tavern is selected), whose buttons lie under them.
-		return this.ui.userControlEnabled && (this.ui.localPlayer != null) && hidesConsole();
+		return (this.ui.localPlayer != null)
+				&& (this.editingControlLayout || (this.ui.userControlEnabled && hidesConsole()));
 	}
 
-	/** Whether the console is hidden: the controls are on and the selection is the player's hero (or nothing). */
-	boolean hidesConsole() {
-		if (!MeleeUIMoba.isEnabled() || !GameOptions.get().isMobileControls()) {
-			return false;
-		}
+	static boolean shouldHideConsole(final boolean mobileHudConfigured, final boolean selectionUsesMobileHud,
+			final boolean classicHudMode) {
+		return mobileHudConfigured && selectionUsesMobileHud && !classicHudMode;
+	}
+
+	static boolean shouldShowHudToggle(final boolean touchInput, final boolean mobileHudConfigured,
+			final boolean localPlayerAvailable, final boolean consoleHiddenByDefault, final boolean classicHudMode) {
+		return touchInput && mobileHudConfigured && localPlayerAvailable
+				&& (consoleHiddenByDefault || classicHudMode);
+	}
+
+	private boolean mobileHudConfigured() {
+		return MeleeUIMoba.isEnabled() && GameOptions.get().isMobileControls();
+	}
+
+	private boolean selectionUsesMobileHud() {
 		final RenderUnit selected = this.ui.selectedUnit;
 		if (selected == null) {
 			return true;
@@ -398,6 +477,38 @@ final class MeleeUIMobile {
 		final CUnit unit = selected.getSimulationUnit();
 		return (this.ui.localPlayer != null) && (unit.getPlayerIndex() == this.ui.localPlayer.getId())
 				&& (unit.isHero() || isCourier(unit, this.ui.localPlayer.getId()));
+	}
+
+	static boolean mobileChatButtonAllowed(final boolean mobaControls, final boolean mobileControls) {
+		return mobaControls && mobileControls;
+	}
+
+	private boolean mobileChatButtonAvailable() {
+		return (this.ui.localPlayer != null)
+				&& mobileChatButtonAllowed(MeleeUIMoba.isEnabled(), GameOptions.get().isMobileControls());
+	}
+
+	/** Whether the console is hidden: the controls are on and the selection is the player's hero (or nothing). */
+	boolean hidesConsole() {
+		return this.editingControlLayout
+				|| shouldHideConsole(mobileHudConfigured(), selectionUsesMobileHud(), this.classicHudMode);
+	}
+
+	private boolean hudToggleAvailable() {
+		if (this.editingControlLayout) {
+			return false;
+		}
+		final boolean mobileHudConfigured = mobileHudConfigured();
+		final boolean consoleHiddenByDefault = shouldHideConsole(mobileHudConfigured, selectionUsesMobileHud(), false);
+		return shouldShowHudToggle(TouchInputRouter.isActive(), mobileHudConfigured, this.ui.localPlayer != null,
+				consoleHiddenByDefault, this.classicHudMode);
+	}
+
+	void resetClassicHudMode() {
+		this.classicHudMode = false;
+		if (this.editingControlLayout) {
+			cancelControlLayoutEditor();
+		}
 	}
 
 	/** A unit of the player's that carries items and is not a hero: a courier (a team may have several), a bear. */
@@ -409,11 +520,55 @@ final class MeleeUIMobile {
 	/** The unit the controls drive: the selected courier, else the hero. */
 	private CUnit controlled() {
 		final RenderUnit selected = this.ui.selectedUnit;
-		if ((selected != null) && (this.ui.localPlayer != null)
-				&& isCourier(selected.getSimulationUnit(), this.ui.localPlayer.getId())) {
-			return selected.getSimulationUnit();
+		final CUnit selectedUnit = selectedOwnedMovableUnit();
+		if (this.classicHudMode) {
+			return selected == null ? this.moba.localHero() : selectedUnit;
+		}
+		if ((selected != null) && !selectionUsesMobileHud()) {
+			return selectedUnit;
+		}
+		if ((selectedUnit != null) && (this.ui.localPlayer != null)
+				&& isCourier(selectedUnit, this.ui.localPlayer.getId())) {
+			return selectedUnit;
 		}
 		return this.moba.localHero();
+	}
+
+	private CUnit selectedOwnedMovableUnit() {
+		final RenderUnit selected = this.ui.selectedUnit;
+		if ((selected == null) || (this.ui.localPlayer == null)) {
+			return null;
+		}
+		final CUnit unit = selected.getSimulationUnit();
+		return (unit.getPlayerIndex() == this.ui.localPlayer.getId()) && !unit.isBuilding() && !unit.isDead()
+				&& !unit.isHidden() ? unit : null;
+	}
+
+	static boolean shouldShowClassicHudJoystick(final boolean touchInput, final boolean mobileHudConfigured,
+			final boolean userControlEnabled, final boolean localPlayerAvailable, final boolean classicHudMode,
+			final boolean selectionEmpty, final boolean selectedOwnedMovableUnit) {
+		return touchInput && mobileHudConfigured && userControlEnabled && localPlayerAvailable
+				&& (selectedOwnedMovableUnit || (classicHudMode && selectionEmpty));
+	}
+
+	private boolean classicHudJoystickAvailable() {
+		return shouldShowClassicHudJoystick(TouchInputRouter.isActive(), mobileHudConfigured(),
+				this.ui.userControlEnabled, this.ui.localPlayer != null, this.classicHudMode,
+				this.ui.selectedUnit == null, selectedOwnedMovableUnit() != null);
+	}
+
+	static boolean shouldShowClassicHudShiftButton(final boolean touchInput, final boolean mobileHudConfigured,
+			final boolean userControlEnabled, final boolean localPlayerAvailable, final boolean consoleVisible) {
+		return touchInput && mobileHudConfigured && userControlEnabled && localPlayerAvailable && consoleVisible;
+	}
+
+	boolean classicHudShiftButtonAvailable() {
+		return shouldShowClassicHudShiftButton(TouchInputRouter.isActive(), mobileHudConfigured(),
+				this.ui.userControlEnabled, this.ui.localPlayer != null, !hidesConsole());
+	}
+
+	static boolean shouldCaptureClassicHudJoystick(final boolean insideJoystickZone, final boolean overClickableUi) {
+		return insideJoystickZone && !overClickableUi;
 	}
 
 	/** Whether a courier, not the hero, is driven now: its own buttons take the skills' places. */
@@ -423,6 +578,10 @@ final class MeleeUIMobile {
 	}
 
 	private RenderUnit controlledRender() {
+		if (this.classicHudMode || ((this.ui.selectedUnit != null) && !selectionUsesMobileHud())) {
+			final CUnit unit = controlled();
+			return unit == null ? null : this.ui.war3MapViewer.getRenderPeer(unit);
+		}
 		if (courierMode()) {
 			return this.ui.selectedUnit;
 		}
@@ -437,7 +596,7 @@ final class MeleeUIMobile {
 	private void layout() {
 		final int width = Gdx.graphics.getWidth();
 		final int height = Gdx.graphics.getHeight();
-		if ((width == this.layoutWidth) && (height == this.layoutHeight)) {
+		if ((width == this.layoutWidth) && (height == this.layoutHeight) && this.controlLayoutLoaded) {
 			return;
 		}
 		this.layoutWidth = width;
@@ -445,14 +604,15 @@ final class MeleeUIMobile {
 		this.minimapPlaced = false;
 		final float s = Math.min(width, height);
 		this.unit = s;
-		for (final Control control : CONTROLS) {
-			final int i = control.ordinal();
-			this.cx[i] = control.anchorX == LEFT ? control.dx * s
-					: control.anchorX == RIGHT ? width - (control.dx * s) : (width / 2f) + (control.dx * s);
-			this.cy[i] = control.anchorY == TOP ? height - (control.dy * s) : control.dy * s;
-			this.cw[i] = control.w * s;
-			this.ch[i] = control.h * s;
+		if (!this.controlLayoutLoaded) {
+			loadControlLayoutValues();
+			this.controlLayoutLoaded = true;
 		}
+		applyControlLayout();
+		makeFont();
+	}
+
+	private void layoutInventorySlots() {
 		// The six slots in a row, or three over three in a squarer box.
 		final int inv = Control.INVENTORY.ordinal();
 		final boolean row = (this.cw[inv] / this.ch[inv]) > 2.2f;
@@ -467,7 +627,192 @@ final class MeleeUIMobile {
 			this.slotX[i] = (this.cx[inv] - ((columns * cell) / 2)) + (column * cell) + (gap / 2);
 			this.slotY[i] = ((this.cy[inv] + ((rows * cell) / 2)) - ((line + 1) * cell)) + (gap / 2);
 		}
-		makeFont();
+	}
+
+	private void loadControlLayoutValues() {
+		final GameOptions options = GameOptions.get();
+		for (final Control control : CONTROLS) {
+			final int i = control.ordinal();
+			final String key = control.name().toLowerCase(Locale.ROOT);
+			this.controlXNorm[i] = options.getMobileControlLayoutValue("control." + key + ".x",
+					defaultControlCenterX(control, this.layoutWidth, this.unit) / this.layoutWidth);
+			this.controlYNorm[i] = options.getMobileControlLayoutValue("control." + key + ".y",
+					defaultControlCenterY(control, this.layoutHeight, this.unit) / this.layoutHeight);
+			this.controlWidthNorm[i] = options.getMobileControlLayoutValue("control." + key + ".w",
+					control.w);
+			this.controlHeightNorm[i] = options.getMobileControlLayoutValue("control." + key + ".h",
+					control.h);
+		}
+		this.hudToggleXNorm = options.getMobileControlLayoutValue("hud.x",
+				defaultHudToggleCenterX(this.layoutWidth, this.unit) / this.layoutWidth);
+		this.hudToggleYNorm = options.getMobileControlLayoutValue("hud.y",
+				defaultHudToggleCenterY(this.layoutHeight, this.unit) / this.layoutHeight);
+		this.hudToggleWidthNorm = options.getMobileControlLayoutValue("hud.w",
+				HUD_TOGGLE_DEFAULT_WIDTH);
+		this.hudToggleHeightNorm = options.getMobileControlLayoutValue("hud.h",
+				HUD_TOGGLE_DEFAULT_HEIGHT);
+	}
+
+	private void applyControlLayout() {
+		for (final Control control : CONTROLS) {
+			final int i = control.ordinal();
+			this.controlWidthNorm[i] = clamp(this.controlWidthNorm[i], EDITOR_MIN_CONTROL_SIZE,
+					EDITOR_MAX_CONTROL_SIZE);
+			this.controlHeightNorm[i] = clamp(this.controlHeightNorm[i], EDITOR_MIN_CONTROL_SIZE,
+					EDITOR_MAX_CONTROL_SIZE);
+			this.cw[i] = this.controlWidthNorm[i] * this.unit;
+			this.ch[i] = this.controlHeightNorm[i] * this.unit;
+			this.cx[i] = clamp(this.controlXNorm[i] * this.layoutWidth, this.cw[i] / 2,
+					this.layoutWidth - (this.cw[i] / 2));
+			this.cy[i] = clamp(this.controlYNorm[i] * this.layoutHeight, this.ch[i] / 2,
+					this.layoutHeight - (this.ch[i] / 2));
+			this.controlXNorm[i] = this.cx[i] / this.layoutWidth;
+			this.controlYNorm[i] = this.cy[i] / this.layoutHeight;
+		}
+		this.hudToggleWidthNorm = clampHudToggleWidth(this.hudToggleWidthNorm);
+		this.hudToggleHeightNorm = clampHudToggleHeight(this.hudToggleHeightNorm);
+		this.hudToggleWidth = this.hudToggleWidthNorm * this.unit;
+		this.hudToggleHeight = this.hudToggleHeightNorm * this.unit;
+		this.hudToggleCenterX = clamp(this.hudToggleXNorm * this.layoutWidth, this.hudToggleWidth / 2,
+				this.layoutWidth - (this.hudToggleWidth / 2));
+		this.hudToggleCenterY = clamp(this.hudToggleYNorm * this.layoutHeight, this.hudToggleHeight / 2,
+				this.layoutHeight - (this.hudToggleHeight / 2));
+		this.hudToggleXNorm = this.hudToggleCenterX / this.layoutWidth;
+		this.hudToggleYNorm = this.hudToggleCenterY / this.layoutHeight;
+		layoutInventorySlots();
+		if (this.joyPointer == Integer.MIN_VALUE) {
+			final int joy = Control.JOYSTICK.ordinal();
+			this.joyBaseX = this.cx[joy];
+			this.joyBaseY = this.cy[joy];
+		}
+		this.minimapPlaced = false;
+	}
+
+	private static int layoutValue(final float value) {
+		return Math.round(Math.max(0, Math.min(1, value)) * 10000);
+	}
+
+	private static float clamp(final float value, final float minimum, final float maximum) {
+		return Math.max(minimum, Math.min(maximum, value));
+	}
+
+	static float clampHudToggleWidth(final float width) {
+		return clamp(width, HUD_TOGGLE_MIN_WIDTH, HUD_TOGGLE_MAX_WIDTH);
+	}
+
+	static float clampHudToggleHeight(final float height) {
+		return clamp(height, HUD_TOGGLE_MIN_HEIGHT, HUD_TOGGLE_MAX_HEIGHT);
+	}
+
+	private static float defaultControlCenterX(final Control control, final float width, final float unit) {
+		return control.anchorX == LEFT ? control.dx * unit
+				: control.anchorX == RIGHT ? width - (control.dx * unit) : (width / 2f) + (control.dx * unit);
+	}
+
+	private static float defaultControlCenterY(final Control control, final float height, final float unit) {
+		return control.anchorY == TOP ? height - (control.dy * unit) : control.dy * unit;
+	}
+
+	static float defaultHudToggleCenterX(final float width, final float unit) {
+		final float barsRight = defaultControlCenterX(Control.BARS, width, unit) + (Control.BARS.w * unit / 2);
+		return clamp(barsRight + (HUD_TOGGLE_GAP * unit) + (HUD_TOGGLE_DEFAULT_WIDTH * unit / 2),
+				(HUD_TOGGLE_DEFAULT_WIDTH * unit) / 2, width - ((HUD_TOGGLE_DEFAULT_WIDTH * unit) / 2));
+	}
+
+	static float defaultHudToggleCenterY(final float height, final float unit) {
+		final float halfHeight = HUD_TOGGLE_DEFAULT_HEIGHT * unit / 2;
+		return clamp(defaultControlCenterY(Control.BARS, height, unit), halfHeight, height - halfHeight);
+	}
+
+	private void beginControlLayoutEditor() {
+		layout();
+		loadControlLayoutValues();
+		applyControlLayout();
+		System.arraycopy(this.controlXNorm, 0, this.editorStartControlXNorm, 0, this.controlXNorm.length);
+		System.arraycopy(this.controlYNorm, 0, this.editorStartControlYNorm, 0, this.controlYNorm.length);
+		System.arraycopy(this.controlWidthNorm, 0, this.editorStartControlWidthNorm, 0,
+				this.controlWidthNorm.length);
+		System.arraycopy(this.controlHeightNorm, 0, this.editorStartControlHeightNorm, 0,
+				this.controlHeightNorm.length);
+		this.editorStartHudToggleXNorm = this.hudToggleXNorm;
+		this.editorStartHudToggleYNorm = this.hudToggleYNorm;
+		this.editorStartHudToggleWidthNorm = this.hudToggleWidthNorm;
+		this.editorStartHudToggleHeightNorm = this.hudToggleHeightNorm;
+		this.editorSelectedTarget = HUD_TOGGLE_LAYOUT_INDEX;
+		this.editorPointer = Integer.MIN_VALUE;
+		this.editorPointerTarget = EDITOR_TARGET_NONE;
+		this.editorPointerAction = EDITOR_ACTION_NONE;
+		this.editorIgnoredPointers.clear();
+		this.classicHudMode = false;
+		this.editingControlLayout = true;
+		this.joyPointer = Integer.MIN_VALUE;
+		this.walking = false;
+		this.shop.close();
+		this.ui.showGameMessage("Drag to move; select a control and use - / + to resize. Save applies and closes.",
+				5f);
+	}
+
+	private void resetControlLayoutToDefaults() {
+		for (final Control control : CONTROLS) {
+			final int i = control.ordinal();
+			this.controlXNorm[i] = defaultControlCenterX(control, this.layoutWidth, this.unit) / this.layoutWidth;
+			this.controlYNorm[i] = defaultControlCenterY(control, this.layoutHeight, this.unit) / this.layoutHeight;
+			this.controlWidthNorm[i] = control.w;
+			this.controlHeightNorm[i] = control.h;
+		}
+		this.hudToggleXNorm = defaultHudToggleCenterX(this.layoutWidth, this.unit) / this.layoutWidth;
+		this.hudToggleYNorm = defaultHudToggleCenterY(this.layoutHeight, this.unit) / this.layoutHeight;
+		this.hudToggleWidthNorm = HUD_TOGGLE_DEFAULT_WIDTH;
+		this.hudToggleHeightNorm = HUD_TOGGLE_DEFAULT_HEIGHT;
+		applyControlLayout();
+	}
+
+	private void saveControlLayout() {
+		final Map<String, Integer> layout = new HashMap<>();
+		for (final Control control : CONTROLS) {
+			final int i = control.ordinal();
+			final String key = "control." + control.name().toLowerCase(Locale.ROOT) + ".";
+			layout.put(key + "x", layoutValue(this.controlXNorm[i]));
+			layout.put(key + "y", layoutValue(this.controlYNorm[i]));
+			layout.put(key + "w", layoutValue(this.controlWidthNorm[i]));
+			layout.put(key + "h", layoutValue(this.controlHeightNorm[i]));
+		}
+		layout.put("hud.x", layoutValue(this.hudToggleXNorm));
+		layout.put("hud.y", layoutValue(this.hudToggleYNorm));
+		layout.put("hud.w", layoutValue(this.hudToggleWidthNorm));
+		layout.put("hud.h", layoutValue(this.hudToggleHeightNorm));
+		if (GameOptions.get().saveMobileControlLayout(layout)) {
+			finishControlLayoutEditor();
+			this.ui.showGameMessage("Touch control layout saved.", 3f);
+		}
+		else {
+			finishControlLayoutEditor();
+			this.ui.showGameMessage("Could not save layout; it will apply until this game ends.", 5f);
+		}
+	}
+
+	private void finishControlLayoutEditor() {
+		this.editingControlLayout = false;
+		this.editorPointer = Integer.MIN_VALUE;
+		if (!hidesConsole()) {
+			this.minimapPlaced = false;
+			this.ui.restoreMinimapArea();
+		}
+	}
+
+	private void cancelControlLayoutEditor() {
+		System.arraycopy(this.editorStartControlXNorm, 0, this.controlXNorm, 0, this.controlXNorm.length);
+		System.arraycopy(this.editorStartControlYNorm, 0, this.controlYNorm, 0, this.controlYNorm.length);
+		System.arraycopy(this.editorStartControlWidthNorm, 0, this.controlWidthNorm, 0,
+				this.controlWidthNorm.length);
+		System.arraycopy(this.editorStartControlHeightNorm, 0, this.controlHeightNorm, 0,
+				this.controlHeightNorm.length);
+		this.hudToggleXNorm = this.editorStartHudToggleXNorm;
+		this.hudToggleYNorm = this.editorStartHudToggleYNorm;
+		this.hudToggleWidthNorm = this.editorStartHudToggleWidthNorm;
+		this.hudToggleHeightNorm = this.editorStartHudToggleHeightNorm;
+		applyControlLayout();
+		finishControlLayoutEditor();
 	}
 
 	private void makeFont() {
@@ -500,6 +845,135 @@ final class MeleeUIMobile {
 		return ((dx * dx) + (dy * dy)) <= (r * r);
 	}
 
+	static boolean floatingJoystickStartsAt(final float x, final float y, final float width, final float height) {
+		return (x >= 0) && (x <= (width * FLOATING_JOYSTICK_ZONE_WIDTH)) && (y >= 0)
+				&& (y <= (height * FLOATING_JOYSTICK_ZONE_HEIGHT));
+	}
+
+	private boolean joystickTouchStartsAt(final float x, final float y, final boolean classicHudOverlay) {
+		final int joy = Control.JOYSTICK.ordinal();
+		final boolean inFixedGrabArea = inCircle(x, y, this.cx[joy], this.cy[joy],
+				radius(Control.JOYSTICK) * JOYSTICK_GRAB);
+		final boolean insideJoystickZone = inFixedGrabArea || (GameOptions.get().isFloatingJoystick()
+				&& floatingJoystickStartsAt(x, y, this.layoutWidth, this.layoutHeight));
+		if (!classicHudOverlay) {
+			return insideJoystickZone;
+		}
+		return shouldCaptureClassicHudJoystick(insideJoystickZone,
+				this.ui.isOverClickableUi((int) x, this.layoutHeight - (int) y));
+	}
+
+	private float editorToolbarWidth() {
+		return Math.min(this.layoutWidth * EDITOR_TOOLBAR_WIDTH, this.unit * EDITOR_TOOLBAR_WIDTH);
+	}
+
+	private float editorToolbarHeight() {
+		return this.unit * EDITOR_TOOLBAR_HEIGHT;
+	}
+
+	private float editorToolbarY() {
+		return this.layoutHeight - (this.unit * EDITOR_TOOLBAR_FROM_TOP);
+	}
+
+	private float editorToolbarButtonX(final int action) {
+		final float width = editorToolbarWidth();
+		final float gap = this.unit * 0.008f;
+		final float buttonWidth = (width - (gap * (EDITOR_ACTION_COUNT - 1))) / EDITOR_ACTION_COUNT;
+		return (this.layoutWidth - width) / 2 + (action * (buttonWidth + gap));
+	}
+
+	private float editorToolbarButtonWidth() {
+		return (editorToolbarWidth() - (this.unit * 0.008f * (EDITOR_ACTION_COUNT - 1))) / EDITOR_ACTION_COUNT;
+	}
+
+	private int editorActionAt(final float x, final float y) {
+		final float buttonHeight = editorToolbarHeight();
+		final float bottom = editorToolbarY() - (buttonHeight / 2);
+		if ((y < bottom) || (y > (bottom + buttonHeight))) {
+			return EDITOR_ACTION_NONE;
+		}
+		for (int action = 0; action < EDITOR_ACTION_COUNT; action++) {
+			final float left = editorToolbarButtonX(action);
+			if ((x >= left) && (x <= (left + editorToolbarButtonWidth()))) {
+				return action;
+			}
+		}
+		return EDITOR_ACTION_NONE;
+	}
+
+	private int editorTargetAt(final float x, final float y) {
+		final int action = editorActionAt(x, y);
+		if (action != EDITOR_ACTION_NONE) {
+			return EDITOR_TARGET_NONE;
+		}
+		if ((Math.abs(y - editorToolbarY()) <= (editorToolbarHeight() / 2))
+				&& (Math.abs(x - (this.layoutWidth / 2f)) <= (editorToolbarWidth() / 2))) {
+			return EDITOR_TARGET_NONE;
+		}
+		if (inHudToggle(x, y, 1.15f)) {
+			return HUD_TOGGLE_LAYOUT_INDEX;
+		}
+		for (int i = CONTROLS.length - 1; i >= 0; i--) {
+			if (inControl(CONTROLS[i], x, y, 1.1f)) {
+				return i;
+			}
+		}
+		return EDITOR_TARGET_NONE;
+	}
+
+	private float editorTargetCenterX(final int target) {
+		return target == HUD_TOGGLE_LAYOUT_INDEX ? this.hudToggleCenterX : this.cx[target];
+	}
+
+	private float editorTargetCenterY(final int target) {
+		return target == HUD_TOGGLE_LAYOUT_INDEX ? this.hudToggleCenterY : this.cy[target];
+	}
+
+	private void moveEditorTarget(final int target, final float x, final float y) {
+		if (target == HUD_TOGGLE_LAYOUT_INDEX) {
+			this.hudToggleCenterX = clamp(x, this.hudToggleWidth / 2, this.layoutWidth - (this.hudToggleWidth / 2));
+			this.hudToggleCenterY = clamp(y, this.hudToggleHeight / 2, this.layoutHeight - (this.hudToggleHeight / 2));
+			this.hudToggleXNorm = this.hudToggleCenterX / this.layoutWidth;
+			this.hudToggleYNorm = this.hudToggleCenterY / this.layoutHeight;
+			return;
+		}
+		final Control control = CONTROLS[target];
+		final int i = control.ordinal();
+		this.cx[i] = clamp(x, this.cw[i] / 2, this.layoutWidth - (this.cw[i] / 2));
+		this.cy[i] = clamp(y, this.ch[i] / 2, this.layoutHeight - (this.ch[i] / 2));
+		this.controlXNorm[i] = this.cx[i] / this.layoutWidth;
+		this.controlYNorm[i] = this.cy[i] / this.layoutHeight;
+		if (control == Control.JOYSTICK) {
+			this.joyBaseX = this.cx[i];
+			this.joyBaseY = this.cy[i];
+		}
+		if (control == Control.MINIMAP) {
+			this.minimapPlaced = false;
+		}
+	}
+
+	private void resizeEditorTarget(final int target, final float direction) {
+		final float factor = direction > 0 ? 1.1f : (1 / 1.1f);
+		if (target == HUD_TOGGLE_LAYOUT_INDEX) {
+			final float largest = Math.max(this.hudToggleWidthNorm, this.hudToggleHeightNorm);
+			final float scaled = clamp(largest * factor, HUD_TOGGLE_MIN_SIZE, HUD_TOGGLE_MAX_WIDTH);
+			final float scale = scaled / largest;
+			this.hudToggleWidthNorm *= scale;
+			this.hudToggleHeightNorm *= scale;
+			applyControlLayout();
+			return;
+		}
+		if ((target < 0) || (target >= CONTROLS.length)) {
+			return;
+		}
+		final float largest = Math.max(this.controlWidthNorm[target], this.controlHeightNorm[target]);
+		final float scaled = clamp(largest * factor, EDITOR_MIN_CONTROL_SIZE, EDITOR_MAX_CONTROL_SIZE);
+		final float scale = scaled / largest;
+		this.controlWidthNorm[target] *= scale;
+		this.controlHeightNorm[target] *= scale;
+		applyControlLayout();
+	}
+
 	/** Whether the skill in that place is shown: the fifth only while it can be learned, unless the layout shows it. */
 	private boolean skillShown(final CUnit hero, final int index) {
 		if (this.moba.skillAt(hero, index) == null) {
@@ -516,7 +990,45 @@ final class MeleeUIMobile {
 	 * @return whether the controls took it; then its moves and lifting come here too
 	 */
 	boolean pointerDown(final int pointer, final float screenX, final float screenYDown) {
+		if (this.editingControlLayout) {
+			layout();
+			if (this.editorPointer != Integer.MIN_VALUE) {
+				this.editorIgnoredPointers.add(pointer);
+				return true;
+			}
+			final float x = screenX;
+			final float y = this.layoutHeight - screenYDown;
+			this.editorPointer = pointer;
+			this.editorPointerAction = editorActionAt(x, y);
+			this.editorPointerTarget = this.editorPointerAction == EDITOR_ACTION_NONE ? editorTargetAt(x, y)
+					: EDITOR_TARGET_NONE;
+			if (this.editorPointerTarget != EDITOR_TARGET_NONE) {
+				this.editorSelectedTarget = this.editorPointerTarget;
+				this.editorPointerOffsetX = x - editorTargetCenterX(this.editorPointerTarget);
+				this.editorPointerOffsetY = y - editorTargetCenterY(this.editorPointerTarget);
+			}
+			return true;
+		}
+		if (hudToggleAvailable()) {
+			layout();
+			if ((this.hudTogglePointer == Integer.MIN_VALUE)
+					&& inHudToggle(screenX, this.layoutHeight - screenYDown, 1.15f)) {
+				this.hudTogglePointer = pointer;
+				this.hudToggleDownAt = System.nanoTime();
+				return true;
+			}
+		}
 		if (!isActive()) {
+			layout();
+			if (mobileChatButtonAvailable() && (this.mobileChatPointer == Integer.MIN_VALUE)
+					&& inControl(Control.CHAT, screenX, this.layoutHeight - screenYDown, 1.1f)) {
+				this.mobileChatPointer = pointer;
+				return true;
+			}
+			if (classicHudJoystickAvailable() && (this.joyPointer == Integer.MIN_VALUE)
+					&& joystickTouchStartsAt(screenX, this.layoutHeight - screenYDown, true)) {
+				return startJoystick(pointer, screenX, this.layoutHeight - screenYDown, true);
+			}
 			return false;
 		}
 		layout();
@@ -616,38 +1128,56 @@ final class MeleeUIMobile {
 			lookAtMinimap(screenX, screenYDown);
 			return true;
 		}
+		final boolean cameraSwipeStart = cameraSwipeStartsAt(x, y, this.layoutWidth, this.layoutHeight,
+				GameOptions.get().isCameraRightHalfOnly());
 		if ((this.lookPointer == Integer.MIN_VALUE) && (this.swipeCandidate == Integer.MIN_VALUE)
-				&& (x > (this.layoutWidth * SWIPE_FROM_X)) && (y > (this.layoutHeight * SWIPE_FROM_Y))) {
+				&& cameraSwipeStart) {
 			// Maybe a swipe that pans the camera; a tap stays a tap on the map.
 			this.swipeCandidate = pointer;
 			this.swipeStartX = x;
 			this.swipeStartY = y;
 		}
-		final int joy = Control.JOYSTICK.ordinal();
-		if ((this.joyPointer == Integer.MIN_VALUE)
-				&& inCircle(x, y, this.cx[joy], this.cy[joy], radius(Control.JOYSTICK) * JOYSTICK_GRAB)
+		if ((this.joyPointer == Integer.MIN_VALUE) && joystickTouchStartsAt(x, y, false)
 				&& !this.ui.isOverClickableUi((int) screenX, (int) screenYDown)) {
-			this.joyPointer = pointer;
-			this.walking = false;
-			this.busySince = 0;
-			moveKnob(x, y);
-			return true;
+			return startJoystick(pointer, x, y, false);
 		}
 		return false;
 	}
 
+	private boolean startJoystick(final int pointer, final float x, final float y, final boolean overrideUi) {
+		if (!overrideUi && this.ui.isOverClickableUi((int) x, this.layoutHeight - (int) y)) {
+			return false;
+		}
+		this.joyPointer = pointer;
+		this.walking = false;
+		this.busySince = 0;
+		if (GameOptions.get().isFloatingJoystick()) {
+			this.joyBaseX = x;
+			this.joyBaseY = y;
+			this.knobShownX = x;
+			this.knobShownY = y;
+		}
+		moveKnob(x, y);
+		return true;
+	}
+
 	private void moveKnob(final float x, final float y) {
-		final int joy = Control.JOYSTICK.ordinal();
 		final float reach = radius(Control.JOYSTICK);
-		float dx = x - this.cx[joy];
-		float dy = y - this.cy[joy];
+		float dx = x - this.joyBaseX;
+		float dy = y - this.joyBaseY;
 		final float length = (float) Math.sqrt((dx * dx) + (dy * dy));
 		if (length > reach) {
 			dx *= reach / length;
 			dy *= reach / length;
 		}
-		this.joyKnobX = this.cx[joy] + dx;
-		this.joyKnobY = this.cy[joy] + dy;
+		this.joyKnobX = this.joyBaseX + dx;
+		this.joyKnobY = this.joyBaseY + dy;
+	}
+
+	static boolean cameraSwipeStartsAt(final float x, final float y, final float width, final float height,
+			final boolean rightHalfOnly) {
+		return rightHalfOnly ? x > (width * 0.5f)
+				: (x > (width * SWIPE_FROM_X)) && (y > (height * SWIPE_FROM_Y));
 	}
 
 	private boolean pressAt(final int pointer, final Kind kind, final int index, final float x, final float y,
@@ -684,6 +1214,26 @@ final class MeleeUIMobile {
 	}
 
 	boolean pointerMoved(final int pointer, final float screenX, final float screenYDown) {
+		if (this.editorIgnoredPointers.contains(pointer)) {
+			return true;
+		}
+		if (this.editingControlLayout) {
+			layout();
+			if (pointer != this.editorPointer) {
+				return false;
+			}
+			if (this.editorPointerTarget != EDITOR_TARGET_NONE) {
+				moveEditorTarget(this.editorPointerTarget, screenX - this.editorPointerOffsetX,
+						this.layoutHeight - screenYDown - this.editorPointerOffsetY);
+			}
+			return true;
+		}
+		if (pointer == this.hudTogglePointer) {
+			return true;
+		}
+		if (pointer == this.mobileChatPointer) {
+			return true;
+		}
 		if (this.shop.owns(pointer)) {
 			this.shop.pointerMoved(pointer, this.layoutHeight - screenYDown);
 			return true;
@@ -742,6 +1292,69 @@ final class MeleeUIMobile {
 	}
 
 	boolean pointerUp(final int pointer, final float screenX, final float screenYDown, final boolean cancelled) {
+		if (this.editorIgnoredPointers.remove(pointer)) {
+			return true;
+		}
+		if (this.editingControlLayout) {
+			layout();
+			if (pointer != this.editorPointer) {
+				return false;
+			}
+			final int action = this.editorPointerAction;
+			final float x = screenX;
+			final float y = this.layoutHeight - screenYDown;
+			this.editorPointer = Integer.MIN_VALUE;
+			this.editorPointerAction = EDITOR_ACTION_NONE;
+			this.editorPointerTarget = EDITOR_TARGET_NONE;
+			if (!cancelled && (action != EDITOR_ACTION_NONE) && (editorActionAt(x, y) == action)) {
+				switch (action) {
+				case EDITOR_ACTION_SAVE:
+					saveControlLayout();
+					break;
+				case EDITOR_ACTION_RESET:
+					resetControlLayoutToDefaults();
+					break;
+				case EDITOR_ACTION_SMALLER:
+					resizeEditorTarget(this.editorSelectedTarget, -1);
+					break;
+				case EDITOR_ACTION_LARGER:
+					resizeEditorTarget(this.editorSelectedTarget, 1);
+					break;
+				case EDITOR_ACTION_CANCEL:
+					cancelControlLayoutEditor();
+					break;
+				default:
+					break;
+				}
+			}
+			return true;
+		}
+		if (pointer == this.hudTogglePointer) {
+			this.hudTogglePointer = Integer.MIN_VALUE;
+			if (!cancelled) {
+				layout();
+				if (inHudToggle(screenX, this.layoutHeight - screenYDown, 1.15f)) {
+					if (((System.nanoTime() - this.hudToggleDownAt) >= HUD_EDITOR_HOLD_NANOS)
+							&& this.ui.userControlEnabled) {
+						beginControlLayoutEditor();
+					}
+					else {
+						this.classicHudMode = !this.classicHudMode;
+					}
+				}
+			}
+			return true;
+		}
+		if (pointer == this.mobileChatPointer) {
+			this.mobileChatPointer = Integer.MIN_VALUE;
+			if (!cancelled) {
+				layout();
+				if (inControl(Control.CHAT, screenX, this.layoutHeight - screenYDown, 1.1f)) {
+					this.ui.chat.openEntryFromEnterKey(null);
+				}
+			}
+			return true;
+		}
 		if (this.shop.owns(pointer)) {
 			this.shop.release(pointer, this.layoutHeight - screenYDown);
 			return true;
@@ -756,6 +1369,9 @@ final class MeleeUIMobile {
 		}
 		if (pointer == this.joyPointer) {
 			this.joyPointer = Integer.MIN_VALUE;
+			final int joy = Control.JOYSTICK.ordinal();
+			this.joyBaseX = this.cx[joy];
+			this.joyBaseY = this.cy[joy];
 			this.busySince = 0;
 			if (this.walking) {
 				this.walking = false;
@@ -1114,10 +1730,8 @@ final class MeleeUIMobile {
 
 	void update() {
 		if (!isActive()) {
-			this.joyPointer = Integer.MIN_VALUE;
 			this.buttonPointer = Integer.MIN_VALUE;
 			this.moba.follow(null);
-			this.walking = false;
 			this.attackPending = false;
 			this.spellPending = false;
 			this.busySince = 0;
@@ -1129,12 +1743,22 @@ final class MeleeUIMobile {
 			this.panX = 0;
 			this.panY = 0;
 			this.moba.setAimPan(0, 0);
+			if (!classicHudJoystickAvailable()) {
+				this.joyPointer = Integer.MIN_VALUE;
+				this.walking = false;
+				return;
+			}
+			layout();
+			stepFeel();
+			if (this.joyPointer != Integer.MIN_VALUE) {
+				updateJoystickMovement(controlled(), System.nanoTime());
+			}
 			return;
 		}
 		layout();
 		final CUnit hero = controlled();
 		// The camera follows whatever is driven, so a courier is looked at while it is the one taking orders.
-		this.moba.follow(courierMode() ? controlledRender() : null);
+		this.moba.follow(!this.editingControlLayout && courierMode() ? controlledRender() : null);
 		findShownThings(hero);
 		findFloatingItem(hero);
 		if ((this.buttonPointer != Integer.MIN_VALUE) && isAimKind(this.buttonKind)) {
@@ -1168,10 +1792,13 @@ final class MeleeUIMobile {
 		if (this.joyPointer == Integer.MIN_VALUE) {
 			return;
 		}
-		final int joy = Control.JOYSTICK.ordinal();
+		updateJoystickMovement(hero, now);
+	}
+
+	private void updateJoystickMovement(final CUnit hero, final long now) {
 		final float reach = radius(Control.JOYSTICK);
-		final float dx = this.joyKnobX - this.cx[joy];
-		final float dy = this.joyKnobY - this.cy[joy];
+		final float dx = this.joyKnobX - this.joyBaseX;
+		final float dy = this.joyKnobY - this.joyBaseY;
 		final float length = (float) Math.sqrt((dx * dx) + (dy * dy));
 		if (length < (WALK_DEAD_ZONE * reach)) {
 			this.busySince = 0;
@@ -2743,6 +3370,12 @@ final class MeleeUIMobile {
 	/** Draws the controls over the interface; the batch is drawing, with the interface's projection. */
 	void render(final SpriteBatch batch) {
 		if (!isActive()) {
+			if (hudToggleAvailable() || classicHudJoystickAvailable()) {
+				renderClassicHudOverlay(batch);
+			}
+			if (mobileChatButtonAvailable()) {
+				renderMobileChatButton(batch);
+			}
 			return;
 		}
 		layout();
@@ -2801,7 +3434,133 @@ final class MeleeUIMobile {
 		drawInfoTooltip(batch, driven);
 		drawCarried(batch);
 		this.shop.renderTracker(batch, this.layoutWidth, this.layoutHeight, this.unit);
+		if (hudToggleAvailable()) {
+			drawHudToggle(batch);
+		}
+		if (this.editingControlLayout) {
+			drawControlLayoutEditor(batch);
+		}
 
+		batch.setColor(saved);
+		batch.setProjectionMatrix(this.savedProjection);
+	}
+
+	private boolean inHudToggle(final float x, final float y, final float slack) {
+		return (Math.abs(x - this.hudToggleCenterX) <= ((this.hudToggleWidth / 2) * slack))
+				&& (Math.abs(y - this.hudToggleCenterY) <= ((this.hudToggleHeight / 2) * slack));
+	}
+
+	private void renderClassicHudOverlay(final SpriteBatch batch) {
+		layout();
+		ensureTextures();
+		this.savedProjection.set(batch.getProjectionMatrix());
+		this.screenProjection.setToOrtho2D(0, 0, this.layoutWidth, this.layoutHeight);
+		batch.setProjectionMatrix(this.screenProjection);
+		final Color saved = batch.getColor().cpy();
+		stepFeel();
+		if (classicHudJoystickAvailable()) {
+			drawJoystick(batch);
+		}
+		if (hudToggleAvailable()) {
+			drawHudToggle(batch);
+		}
+		batch.setColor(saved);
+		batch.setProjectionMatrix(this.savedProjection);
+	}
+
+	private void drawHudToggle(final SpriteBatch batch) {
+		final float width = this.hudToggleWidth;
+		final float height = this.hudToggleHeight;
+		final float x = this.hudToggleCenterX - (width / 2);
+		final float y = this.hudToggleCenterY - (height / 2);
+		final float border = Math.max(1.5f, this.unit * 0.003f);
+		final boolean pressed = this.hudTogglePointer != Integer.MIN_VALUE;
+		batch.setColor(0.035f, 0.05f, 0.07f, pressed ? 0.98f : 0.86f);
+		rect(batch, x, y, width, height);
+		batch.setColor(0.85f, 0.75f, 0.5f, 0.95f);
+		rect(batch, x, y, width, border);
+		rect(batch, x, y + height - border, width, border);
+		rect(batch, x, y, border, height);
+		rect(batch, x + width - border, y, border, height);
+		text(batch, "HUD", x + (width * 0.38f), y + (height / 2), height * 0.46f, 0.95f, 0.95f, 0.95f, 1);
+		final float arrowX = x + (width * 0.78f);
+		final float arrowY = y + (height / 2);
+		final float direction = this.classicHudMode ? -1f : 1f;
+		final float arrowSize = height * 0.32f;
+		final float thickness = Math.max(1.5f, height * 0.075f);
+		batch.setColor(0.95f, 0.82f, 0.48f, 1);
+		segment(batch, arrowX, arrowY - (direction * arrowSize * 0.35f), arrowX,
+				arrowY + (direction * arrowSize * 0.2f), thickness);
+		segment(batch, arrowX, arrowY + (direction * arrowSize), arrowX - (arrowSize * 0.75f),
+				arrowY + (direction * arrowSize * 0.25f), thickness);
+		segment(batch, arrowX, arrowY + (direction * arrowSize), arrowX + (arrowSize * 0.75f),
+				arrowY + (direction * arrowSize * 0.25f), thickness);
+	}
+
+	private void drawControlLayoutEditor(final SpriteBatch batch) {
+		final float border = Math.max(1.5f, this.unit * 0.004f);
+		for (final Control control : CONTROLS) {
+			final int i = control.ordinal();
+			final boolean selected = this.editorSelectedTarget == i;
+			batch.setColor(selected ? 0.2f : 0.95f, selected ? 0.95f : 0.72f, 1f, selected ? 0.95f : 0.62f);
+			if (control.w == control.h) {
+				circle(batch, this.ring, this.cx[i], this.cy[i], Math.max(this.cw[i], this.ch[i]) / 2);
+			}
+			else {
+				rect(batch, this.cx[i] - (this.cw[i] / 2), this.cy[i] - (this.ch[i] / 2), this.cw[i], border);
+				rect(batch, this.cx[i] - (this.cw[i] / 2), this.cy[i] + (this.ch[i] / 2) - border, this.cw[i],
+						border);
+				rect(batch, this.cx[i] - (this.cw[i] / 2), this.cy[i] - (this.ch[i] / 2), border, this.ch[i]);
+				rect(batch, this.cx[i] + (this.cw[i] / 2) - border, this.cy[i] - (this.ch[i] / 2), border,
+						this.ch[i]);
+			}
+			text(batch, control.name(), this.cx[i], this.cy[i], this.unit * 0.02f,
+					1f, 1f, 1f, 0.95f);
+		}
+		final float hudLeft = this.hudToggleCenterX - (this.hudToggleWidth / 2);
+		final float hudBottom = this.hudToggleCenterY - (this.hudToggleHeight / 2);
+		batch.setColor(this.editorSelectedTarget == HUD_TOGGLE_LAYOUT_INDEX ? 0.2f : 0.95f,
+				this.editorSelectedTarget == HUD_TOGGLE_LAYOUT_INDEX ? 0.95f : 0.72f, 1f, 0.95f);
+		rect(batch, hudLeft, hudBottom, this.hudToggleWidth, border);
+		rect(batch, hudLeft, hudBottom + this.hudToggleHeight - border, this.hudToggleWidth, border);
+		rect(batch, hudLeft, hudBottom, border, this.hudToggleHeight);
+		rect(batch, hudLeft + this.hudToggleWidth - border, hudBottom, border, this.hudToggleHeight);
+		text(batch, "HUD", this.hudToggleCenterX, this.hudToggleCenterY, this.unit * 0.022f, 1f, 1f, 1f, 1f);
+
+		final float toolbarWidth = editorToolbarWidth();
+		final float toolbarHeight = editorToolbarHeight();
+		final float toolbarBottom = editorToolbarY() - (toolbarHeight / 2);
+		batch.setColor(0.025f, 0.035f, 0.05f, 0.96f);
+		rect(batch, (this.layoutWidth - toolbarWidth) / 2, toolbarBottom, toolbarWidth, toolbarHeight);
+		for (int action = 0; action < EDITOR_ACTION_COUNT; action++) {
+			final float x = editorToolbarButtonX(action);
+			final float buttonWidth = editorToolbarButtonWidth();
+			final boolean pressed = (this.editorPointerAction == action);
+			batch.setColor(pressed ? 0.28f : 0.12f, pressed ? 0.34f : 0.17f, pressed ? 0.42f : 0.22f, 1f);
+			rect(batch, x, toolbarBottom, buttonWidth, toolbarHeight);
+			batch.setColor(0.78f, 0.68f, 0.46f, 0.95f);
+			rect(batch, x, toolbarBottom, buttonWidth, border);
+			rect(batch, x, toolbarBottom + toolbarHeight - border, buttonWidth, border);
+			text(batch, EDITOR_ACTION_LABELS[action], x + (buttonWidth / 2), editorToolbarY(),
+					toolbarHeight * 0.34f, 1f, 1f, 1f,
+					1f);
+		}
+		flushQueuedTexts(batch);
+	}
+
+	private void renderMobileChatButton(final SpriteBatch batch) {
+		layout();
+		ensureTextures();
+		this.savedProjection.set(batch.getProjectionMatrix());
+		this.screenProjection.setToOrtho2D(0, 0, this.layoutWidth, this.layoutHeight);
+		batch.setProjectionMatrix(this.screenProjection);
+		final Color saved = batch.getColor().cpy();
+		this.queuedIconCount = 0;
+		this.queuedTextCount = 0;
+		drawButtonBack(batch, Control.CHAT);
+		drawButtonFront(batch, Control.CHAT);
+		flushRoundIcons(batch);
+		flushQueuedTexts(batch);
 		batch.setColor(saved);
 		batch.setProjectionMatrix(this.savedProjection);
 	}
@@ -2841,10 +3600,12 @@ final class MeleeUIMobile {
 		final int i = Control.JOYSTICK.ordinal();
 		final float r = radius(Control.JOYSTICK);
 		final boolean held = this.joyPointer != Integer.MIN_VALUE;
+		final float baseX = held ? this.joyBaseX : this.cx[i];
+		final float baseY = held ? this.joyBaseY : this.cy[i];
 		batch.setColor(0, 0, 0, held ? 0.35f : 0.2f);
-		circle(batch, this.disc, this.cx[i], this.cy[i], r);
+		circle(batch, this.disc, baseX, baseY, r);
 		batch.setColor(1, 1, 1, held ? 0.55f : 0.3f);
-		circle(batch, this.ring, this.cx[i], this.cy[i], r);
+		circle(batch, this.ring, baseX, baseY, r);
 		batch.setColor(1, 1, 1, held ? 0.8f : 0.45f);
 		circle(batch, this.disc, this.knobShownX, this.knobShownY, r * 0.42f);
 	}
@@ -3650,18 +4411,23 @@ final class MeleeUIMobile {
 			if (!controlShown(control)) {
 				continue;
 			}
-			final int c = control.ordinal();
-			final float r = fr(c, control);
-			final boolean pressed = (this.buttonKind == Kind.BUTTON) && (this.buttonIndex == c);
-			batch.setColor(0.06f, 0.08f, 0.1f, pressed ? 0.85f : 0.65f);
-			circle(batch, this.disc, this.cx[c], this.cy[c], r);
-			if (control == Control.COURIER) {
-				final CUnit courier = findCourier();
-				final UnitIconUI icon = courier == null ? null
-						: this.ui.war3MapViewer.getAbilityDataUI().getUnitUI(courier.getTypeId());
-				if ((icon != null) && (icon.getIcon() != null)) {
-					queueRoundIcon(icon.getIcon(), this.cx[c], this.cy[c], r * 0.88f, 0, 1, 1, 1, 1);
-				}
+			drawButtonBack(batch, control);
+		}
+	}
+
+	private void drawButtonBack(final SpriteBatch batch, final Control control) {
+		final int c = control.ordinal();
+		final float r = fr(c, control);
+		final boolean pressed = ((this.buttonKind == Kind.BUTTON) && (this.buttonIndex == c))
+				|| ((control == Control.CHAT) && (this.mobileChatPointer != Integer.MIN_VALUE));
+		batch.setColor(0.06f, 0.08f, 0.1f, pressed ? 0.85f : 0.65f);
+		circle(batch, this.disc, this.cx[c], this.cy[c], r);
+		if (control == Control.COURIER) {
+			final CUnit courier = findCourier();
+			final UnitIconUI icon = courier == null ? null
+					: this.ui.war3MapViewer.getAbilityDataUI().getUnitUI(courier.getTypeId());
+			if ((icon != null) && (icon.getIcon() != null)) {
+				queueRoundIcon(icon.getIcon(), this.cx[c], this.cy[c], r * 0.88f, 0, 1, 1, 1, 1);
 			}
 		}
 	}
@@ -3671,53 +4437,57 @@ final class MeleeUIMobile {
 			if (!controlShown(control)) {
 				continue;
 			}
-			final int c = control.ordinal();
-			final float r = fr(c, control);
-			batch.setColor(0.85f, 0.75f, 0.5f, 0.85f);
-			circle(batch, this.ring, this.cx[c], this.cy[c], r);
-			switch (control) {
-			case SHOP:
-				queueText("$", this.cx[c], this.cy[c], r * 0.75f, 0.95f, 0.8f, 0.3f, 1);
-				break;
-			case SETTINGS: {
-				batch.setColor(0.9f, 0.9f, 0.9f, 1);
-				final float bar = r * 0.9f;
-				final float thick = r * 0.14f;
-				for (int line = -1; line <= 1; line++) {
-					rect(batch, this.cx[c] - (bar / 2), (this.cy[c] + (line * r * 0.32f)) - (thick / 2), bar, thick);
-				}
-				break;
+			drawButtonFront(batch, control);
+		}
+	}
+
+	private void drawButtonFront(final SpriteBatch batch, final Control control) {
+		final int c = control.ordinal();
+		final float r = fr(c, control);
+		batch.setColor(0.85f, 0.75f, 0.5f, 0.85f);
+		circle(batch, this.ring, this.cx[c], this.cy[c], r);
+		switch (control) {
+		case SHOP:
+			queueText("$", this.cx[c], this.cy[c], r * 0.75f, 0.95f, 0.8f, 0.3f, 1);
+			break;
+		case SETTINGS: {
+			batch.setColor(0.9f, 0.9f, 0.9f, 1);
+			final float bar = r * 0.9f;
+			final float thick = r * 0.14f;
+			for (int line = -1; line <= 1; line++) {
+				rect(batch, this.cx[c] - (bar / 2), (this.cy[c] + (line * r * 0.32f)) - (thick / 2), bar, thick);
 			}
-			case COURIER: {
-				final CUnit courier = findCourier();
-				if (courierMode()) {
-					batch.setColor(1f, 0.85f, 0.4f, 1);
-					circle(batch, this.ring, this.cx[c], this.cy[c], r * 1.12f);
-				}
-				final UnitIconUI icon = courier == null ? null
-						: this.ui.war3MapViewer.getAbilityDataUI().getUnitUI(courier.getTypeId());
-				if ((icon == null) || (icon.getIcon() == null)) {
-					queueText("C", this.cx[c], this.cy[c], r * 0.7f, 0.9f, 0.9f, 0.9f, 1);
-				}
-				if (this.couriers.size() > 1) {
-					final float badge = r * 0.42f;
-					batch.setColor(0.15f, 0.15f, 0.2f, 0.95f);
-					circle(batch, this.disc, this.cx[c] + (r * 0.72f), this.cy[c] - (r * 0.72f), badge);
-					queueText(Integer.toString(this.couriers.size()), this.cx[c] + (r * 0.72f),
-							this.cy[c] - (r * 0.72f), badge * 0.9f, 1, 1, 1, 1);
-				}
-				break;
+			break;
+		}
+		case COURIER: {
+			final CUnit courier = findCourier();
+			if (courierMode()) {
+				batch.setColor(1f, 0.85f, 0.4f, 1);
+				circle(batch, this.ring, this.cx[c], this.cy[c], r * 1.12f);
 			}
-			case PING:
-				queueText("!", this.cx[c], this.cy[c], r * 0.8f, this.ui.minimapSignalTargeting ? 1f : 0.9f,
-						this.ui.minimapSignalTargeting ? 0.8f : 0.9f, this.ui.minimapSignalTargeting ? 0.2f : 0.9f, 1);
-				break;
-			case CHAT:
-				queueText("...", this.cx[c], this.cy[c], r * 0.5f, 0.9f, 0.9f, 0.9f, 1);
-				break;
-			default:
-				break;
+			final UnitIconUI icon = courier == null ? null
+					: this.ui.war3MapViewer.getAbilityDataUI().getUnitUI(courier.getTypeId());
+			if ((icon == null) || (icon.getIcon() == null)) {
+				queueText("C", this.cx[c], this.cy[c], r * 0.7f, 0.9f, 0.9f, 0.9f, 1);
 			}
+			if (this.couriers.size() > 1) {
+				final float badge = r * 0.42f;
+				batch.setColor(0.15f, 0.15f, 0.2f, 0.95f);
+				circle(batch, this.disc, this.cx[c] + (r * 0.72f), this.cy[c] - (r * 0.72f), badge);
+				queueText(Integer.toString(this.couriers.size()), this.cx[c] + (r * 0.72f),
+						this.cy[c] - (r * 0.72f), badge * 0.9f, 1, 1, 1, 1);
+			}
+			break;
+		}
+		case PING:
+			queueText("!", this.cx[c], this.cy[c], r * 0.8f, this.ui.minimapSignalTargeting ? 1f : 0.9f,
+					this.ui.minimapSignalTargeting ? 0.8f : 0.9f, this.ui.minimapSignalTargeting ? 0.2f : 0.9f, 1);
+			break;
+		case CHAT:
+			queueText("...", this.cx[c], this.cy[c], r * 0.5f, 0.9f, 0.9f, 0.9f, 1);
+			break;
+		default:
+			break;
 		}
 	}
 

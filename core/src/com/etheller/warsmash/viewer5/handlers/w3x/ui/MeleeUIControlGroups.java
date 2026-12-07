@@ -582,6 +582,10 @@ final class MeleeUIControlGroups {
 		if (this.ui.isMobileLayout()) {
 			return null;
 		}
+		return getOrCreateControlGroupBar();
+	}
+
+	private ControlGroupBar getOrCreateControlGroupBar() {
 		if ((this.controlGroupBar == null) && (TouchInputRouter.installedRouter() != null)) {
 			final String buttonTexture = this.ui.rootFrame.trySkinField("UpperMenuButtonTexture");
 			this.controlGroupBar = new ControlGroupBar(this.ui.uiViewport,
@@ -592,7 +596,15 @@ final class MeleeUIControlGroups {
 		return this.controlGroupBar;
 	}
 
+	ControlGroupBar getClassicHudShiftBar() {
+		return this.ui.mobile.classicHudShiftButtonAvailable() ? getOrCreateControlGroupBar() : null;
+	}
+
 	public int touchOverlaySlotAt(final int screenX, final int screenY) {
+		if (this.ui.isMobileLayout()) {
+			final ControlGroupBar shiftBar = getClassicHudShiftBar();
+			return shiftBar == null ? -1 : shiftBar.shiftSlotAt(screenX, screenY);
+		}
 		final ControlGroupBar bar = getControlGroupBar();
 		return bar == null ? -1 : bar.slotAt(screenX, screenY);
 	}
