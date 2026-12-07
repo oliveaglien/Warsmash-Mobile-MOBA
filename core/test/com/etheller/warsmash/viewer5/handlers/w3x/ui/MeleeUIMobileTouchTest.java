@@ -89,6 +89,32 @@ public class MeleeUIMobileTouchTest {
 	}
 
 	@Test
+	public void joystickRequiresAnIntentionalDragBeforeTakingOverAWorldTap() {
+		assertFalse(MeleeUIMobile.joystickDragExceedsSlop(100, 100, 129, 100, 30));
+		assertTrue(MeleeUIMobile.joystickDragExceedsSlop(100, 100, 130, 100, 30));
+		assertTrue(MeleeUIMobile.joystickDragExceedsSlop(100, 100, 100, 131, 30));
+	}
+
+	@Test
+	public void straightJoystickMovementDoesNotKeepResettingItsPath() {
+		assertFalse(MeleeUIMobile.shouldIssueWalkOrder(true, 350_000_000L, 1, 0, 1, 0, false));
+		assertTrue(MeleeUIMobile.shouldIssueWalkOrder(true, 600_000_000L, 1, 0, 1, 0, false));
+	}
+
+	@Test
+	public void joystickTurnIssuesAnOrderAfterTheResponsiveMinimum() {
+		assertFalse(MeleeUIMobile.shouldIssueWalkOrder(true, 119_000_000L, 0, 1, 1, 0, false));
+		assertTrue(MeleeUIMobile.shouldIssueWalkOrder(true, 120_000_000L, 0, 1, 1, 0, false));
+		assertTrue(MeleeUIMobile.shouldIssueWalkOrder(true, 0, 1, 0, 1, 0, true));
+	}
+
+	@Test
+	public void classicHudShiftButtonDefaultsToTheTopRight() {
+		assertTrue(MeleeUIMobile.defaultShiftCenterX(1000, 1000) > 500);
+		assertTrue(MeleeUIMobile.defaultShiftCenterY(1000, 1000) > 500);
+	}
+
+	@Test
 	public void oversizedSavedHudToggleDimensionsAreClamped() {
 		assertTrue(MeleeUIMobile.clampHudToggleWidth(0.5f) <= 0.22f);
 		assertTrue(MeleeUIMobile.clampHudToggleHeight(0.5f) <= 0.14f);

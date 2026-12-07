@@ -253,6 +253,20 @@ public class CAbilityJass extends AbstractGenericAliasedAbility implements CExte
 	}
 
 	@Override
+	public boolean isTargetOrder(final int orderId) {
+		for (final CAbilityOrderButtonJass orderButton : this.orderButtons) {
+			if (orderButton.getOrderId() == orderId) {
+				final JassOrderButtonType type = orderButton.getType();
+				if ((type == JassOrderButtonType.UNIT_TARGET) || (type == JassOrderButtonType.POINT_TARGET)
+						|| (type == JassOrderButtonType.UNIT_OR_POINT_TARGET)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	@Override
 	public <T> T visit(final CAbilityVisitor<T> visitor) {
 		return visitor.accept(this);
 	}

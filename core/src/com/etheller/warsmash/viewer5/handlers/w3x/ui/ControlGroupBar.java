@@ -19,8 +19,8 @@ import com.etheller.warsmash.parsers.fdf.GameUI;
  * command card: the used control groups from the top down in key order 1..9, 0, then a plus button that fills the next
  * free group. On screens wider than 4:3 it sits in the side margin of the 4:3 interface, clear of its frames. A
  * group shows its key, the icon of its strongest unit and how many units it holds. The touch Shift button is not part
- * of the column: it sits at the left, right of the idle worker button's slot, and looks pressed while it is held.
- * With a mouse and keyboard the column is the same without the Shift button, as the keyboard has one.
+ * of the column. In the mobile layout its position and size come from the mobile control editor; the desktop
+ * control-group bar keeps its original position.
  */
 final class ControlGroupBar {
 	static final int SLOT_COUNT = 10;
@@ -45,6 +45,7 @@ final class ControlGroupBar {
 
 	private final Viewport uiViewport;
 	private final Vector2 temp = new Vector2();
+	private final Vector2 tempBounds = new Vector2();
 	private final GlyphLayout glyphLayout = new GlyphLayout();
 
 	private final Texture buttonTexture;
@@ -53,6 +54,12 @@ final class ControlGroupBar {
 	// What each row showed in the last render; empty groups have no row, so taps resolve through this.
 	private final int[] rowSlots = new int[SHIFT_SLOT];
 	private int rowCount;
+	private boolean customShiftScreenBounds;
+	private float shiftScreenCenterX;
+	private float shiftScreenCenterY;
+	private float shiftScreenWidth;
+	private float shiftScreenHeight;
+	private float shiftScreenSizeY;
 
 	ControlGroupBar(final Viewport uiViewport, final Texture buttonTexture, final Texture plusIcon,
 			final BitmapFont shiftFont) {
@@ -134,6 +141,11 @@ final class ControlGroupBar {
 		if (!TouchInputRouter.isActive()) {
 			return -1;
 		}
+		if (this.customShiftScreenBounds) {
+			final float y = this.shiftScreenSizeY - screenY;
+			return (Math.abs(screenX - this.shiftScreenCenterX) <= (this.shiftScreenWidth / 2))
+					&& (Math.abs(y - this.shiftScreenCenterY) <= (this.shiftScreenHeight / 2)) ? SHIFT_SLOT : -1;
+		}
 		this.temp.set(screenX, screenY);
 		this.uiViewport.unproject(this.temp);
 		final float shiftBottom = shiftBottom();
@@ -184,10 +196,24 @@ final class ControlGroupBar {
 			return;
 		}
 		final boolean shiftHeld = VirtualModifiers.getShiftState() != ShiftState.OFF;
-		final float shiftBottom = shiftBottom();
-		final float shiftWidth = shiftWidth();
-		final float shiftHeight = shiftHeight();
-		final float shiftX = shiftX();
+		float shiftBottom = shiftBottom();
+		float shiftWidth = shiftWidth();
+		float shiftHeight = shiftHeight();
+		float shiftX = shiftX();
+		if (this.customShiftScreenBounds) {
+			this.temp.set(this.shiftScreenCenterX - (this.shiftScreenWidth / 2),
+					this.shiftScreenSizeY - (this.shiftScreenCenterY - (this.shiftScreenHeight / 2)));
+			this.uiViewport.unproject(this.temp);
+			final float left = this.temp.x;
+			final float bottom = this.temp.y;
+			this.tempBounds.set(this.shiftScreenCenterX + (this.shiftScreenWidth / 2),
+					this.shiftScreenSizeY - (this.shiftScreenCenterY + (this.shiftScreenHeight / 2)));
+			this.uiViewport.unproject(this.tempBounds);
+			shiftX = left;
+			shiftBottom = bottom;
+			shiftWidth = this.tempBounds.x - left;
+			shiftHeight = this.tempBounds.y - bottom;
+		}
 		drawRegion(batch, shiftHeld ? PUSHED : NORMAL, shiftX, shiftBottom, shiftWidth, shiftHeight);
 		if (shiftHeld) {
 			batch.setBlendFunction(GL20.GL_SRC_ALPHA, GL20.GL_ONE);
@@ -197,6 +223,20 @@ final class ControlGroupBar {
 		drawCentered(batch, this.shiftFont, "Shift", shiftHeld ? TEXT_HIGHLIGHT : TEXT, shiftX, shiftBottom, shiftWidth,
 				shiftHeight);
 		this.shiftFont.setColor(Color.WHITE);
+	}
+
+	void setShiftScreenBounds(final float centerX, final float centerY, final float width, final float height,
+			final float screenHeight) {
+		this.customShiftScreenBounds = true;
+		this.shiftScreenCenterX = centerX;
+		this.shiftScreenCenterY = centerY;
+		this.shiftScreenWidth = width;
+		this.shiftScreenHeight = height;
+		this.shiftScreenSizeY = screenHeight;
+	}
+
+	void useDefaultShiftBounds() {
+		this.customShiftScreenBounds = false;
 	}
 
 	private void drawShadowed(final SpriteBatch batch, final BitmapFont font, final String text, final float x,

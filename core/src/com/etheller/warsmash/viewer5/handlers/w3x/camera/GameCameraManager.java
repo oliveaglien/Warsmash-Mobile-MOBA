@@ -56,6 +56,9 @@ public final class GameCameraManager extends CameraManager {
 	private float targetControllerXOffset;
 	private float targetControllerYOffset;
 	private boolean targetControllerInheritOrientation;
+	private float renderFollowSmoothingSeconds;
+	private final Vector2 renderFollowTarget = new Vector2();
+	private boolean renderFollowTargetInitialized;
 	private CustomCameraSetup customSetup;
 	private final boolean[] fieldBlockedFromInput = new boolean[CCameraField.VALUES.length];
 	private final float[] blockedFieldValue = new float[CCameraField.VALUES.length];
@@ -158,12 +161,41 @@ public final class GameCameraManager extends CameraManager {
 			return;
 		}
 		this.renderState.save(this);
-		this.target.x = this.targetControllerUnit.getX() + this.targetControllerXOffset;
-		this.target.y = this.targetControllerUnit.getY() + this.targetControllerYOffset;
+		final float followX = this.targetControllerUnit.getX() + this.targetControllerXOffset;
+		final float followY = this.targetControllerUnit.getY() + this.targetControllerYOffset;
+		if (this.renderFollowSmoothingSeconds > 0) {
+			if (!this.renderFollowTargetInitialized) {
+				this.renderFollowTarget.set(this.target.x, this.target.y);
+				this.renderFollowTargetInitialized = true;
+			}
+			final float deltaTime = Math.max(0, Gdx.graphics.getDeltaTime());
+			this.renderFollowTarget.x = smoothFollowValue(this.renderFollowTarget.x, followX, deltaTime,
+					this.renderFollowSmoothingSeconds);
+			this.renderFollowTarget.y = smoothFollowValue(this.renderFollowTarget.y, followY, deltaTime,
+					this.renderFollowSmoothingSeconds);
+			this.target.x = this.renderFollowTarget.x;
+			this.target.y = this.renderFollowTarget.y;
+		}
+		else {
+			this.target.x = followX;
+			this.target.y = followY;
+		}
 		clampTargetToBounds();
 		updateView();
 		placeCamera(this.noisyEye, this.noisyTarget);
 		this.renderState.restore(this);
+	}
+
+	static float smoothFollowValue(final float current, final float target, final float deltaTime,
+			final float smoothingSeconds) {
+		if (smoothingSeconds <= 0) {
+			return target;
+		}
+		if (deltaTime <= 0) {
+			return current;
+		}
+		final float alpha = 1f - (float) StrictMath.exp(-deltaTime / smoothingSeconds);
+		return current + ((target - current) * alpha);
 	}
 
 	/**
@@ -992,6 +1024,17 @@ public final class GameCameraManager extends CameraManager {
 	public void setTargetControllerOffset(final float xoffset, final float yoffset) {
 		this.targetControllerXOffset = xoffset;
 		this.targetControllerYOffset = yoffset;
+	}
+
+	/** Smooths only the rendered unit-follow position, leaving camera native values tied to the game step. */
+	public void setTargetControllerRenderSmoothingSeconds(final float smoothingSeconds) {
+		if ((smoothingSeconds < 0) || Float.isNaN(smoothingSeconds) || Float.isInfinite(smoothingSeconds)) {
+			throw new IllegalArgumentException("Invalid target-controller render smoothing time: " + smoothingSeconds);
+		}
+		if (this.renderFollowSmoothingSeconds != smoothingSeconds) {
+			this.renderFollowSmoothingSeconds = smoothingSeconds;
+			this.renderFollowTargetInitialized = false;
+		}
 	}
 
 	/**

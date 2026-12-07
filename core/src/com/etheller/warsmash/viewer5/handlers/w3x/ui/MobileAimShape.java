@@ -6,9 +6,15 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CUnit;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.CWidget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.CAbility;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.generic.GenericSingleIconActiveAbility;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityPointTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilitySpellBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityTargetSpellBase;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.CAbilityUnitOrPointTargetSpellBase;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.skills.nightelf.warden.CAbilityBlink;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilities.targeting.AbilityPointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderActiveFlexTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderActivePointTarget;
+import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderActiveUnitTarget;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.abilitybuilder.ability.CAbilityAbilityBuilderGenericActive;
 import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbilityTargetCheckReceiver;
 
@@ -19,6 +25,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbility
  * <li>{@link Shape#AROUND}: cast at once on the area around the caster (Thunder Clap);</li>
  * <li>{@link Shape#FRONT}: cast at once on a spot in front of the caster (DotA's Shadowrazes);</li>
  * <li>{@link Shape#UNIT}: a unit in reach, the one nearest the aim;</li>
+ * <li>{@link Shape#FLEX}: a valid unit under the aim, otherwise a point;</li>
  * <li>{@link Shape#POINT}: a point in reach;</li>
  * <li>{@link Shape#AREA}: a point in reach, and the area around it;</li>
  * <li>{@link Shape#LINE}: a wave from the caster toward the aim, as wide as its area (Shockwave, Carrion Swarm).</li>
@@ -28,7 +35,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.BooleanAbility
  */
 final class MobileAimShape {
 	enum Shape {
-		NONE, AROUND, FRONT, UNIT, POINT, AREA, LINE
+		NONE, AROUND, FRONT, UNIT, FLEX, POINT, AREA, LINE
 	}
 
 	/** Base abilities that send a wave out in a line. */
@@ -91,8 +98,17 @@ final class MobileAimShape {
 		final BooleanAbilityTargetCheckReceiver<Void> none = BooleanAbilityTargetCheckReceiver.<Void>getInstance()
 				.reset();
 		ability.checkCanTargetNoTarget(game, caster, playerIndex, orderId, false, none);
-		if (none.isTargetable()) {
+		if (none.isTargetable() && !ability.isTargetOrder(orderId)) {
 			this.shape = this.area > 0 ? Shape.AROUND : Shape.NONE;
+			return;
+		}
+		final boolean flexTargeted = (ability instanceof CAbilityAbilityBuilderActiveFlexTarget)
+				&& ((CAbilityAbilityBuilderActiveFlexTarget) ability).isTargetedSpell();
+		final boolean flexPoint = (ability instanceof CAbilityAbilityBuilderActiveFlexTarget)
+				&& ((CAbilityAbilityBuilderActiveFlexTarget) ability).isPointTarget();
+		final Shape explicitShape = explicitShapeFor(ability.getClass(), flexTargeted, flexPoint, this.area);
+		if (explicitShape != null) {
+			this.shape = explicitShape;
 			return;
 		}
 		final BooleanAbilityTargetCheckReceiver<AbilityPointTarget> point = BooleanAbilityTargetCheckReceiver
@@ -134,6 +150,32 @@ final class MobileAimShape {
 		this.shape = Shape.UNIT;
 	}
 
+	static Shape explicitShapeFor(final Class<?> abilityType, final boolean flexTargeted, final boolean flexPoint,
+			final float area) {
+		if (CAbilityAbilityBuilderActiveFlexTarget.class.isAssignableFrom(abilityType)) {
+			if (!flexTargeted) {
+				return area > 0 ? Shape.AROUND : Shape.NONE;
+			}
+			return flexPoint ? pointShape(area) : Shape.UNIT;
+		}
+		if (CAbilityUnitOrPointTargetSpellBase.class.isAssignableFrom(abilityType)) {
+			return Shape.FLEX;
+		}
+		if (CAbilityTargetSpellBase.class.isAssignableFrom(abilityType)
+				|| CAbilityAbilityBuilderActiveUnitTarget.class.isAssignableFrom(abilityType)) {
+			return Shape.UNIT;
+		}
+		if (CAbilityPointTargetSpellBase.class.isAssignableFrom(abilityType)
+				|| CAbilityAbilityBuilderActivePointTarget.class.isAssignableFrom(abilityType)) {
+			return pointShape(area);
+		}
+		return null;
+	}
+
+	private static Shape pointShape(final float area) {
+		return area > 0 ? Shape.AREA : Shape.POINT;
+	}
+
 	/** Whether the skill can be cast on that unit now. */
 	static boolean canTarget(final CSimulation game, final CUnit caster, final int playerIndex,
 			final CAbility ability, final int orderId, final CWidget target) {
@@ -145,7 +187,7 @@ final class MobileAimShape {
 
 	/** Whether it is cast where the thumb lets go (a target, a point, a line), not at once. */
 	boolean isAimed() {
-		return (this.shape == Shape.UNIT) || (this.shape == Shape.POINT) || (this.shape == Shape.AREA)
-				|| (this.shape == Shape.LINE);
+		return (this.shape == Shape.UNIT) || (this.shape == Shape.FLEX) || (this.shape == Shape.POINT)
+				|| (this.shape == Shape.AREA) || (this.shape == Shape.LINE);
 	}
 }

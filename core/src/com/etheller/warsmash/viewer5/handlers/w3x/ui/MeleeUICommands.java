@@ -373,7 +373,7 @@ final class MeleeUICommands {
 				abilityToUse.checkCanTargetNoTarget(this.ui.war3MapViewer.simulation,
 						this.ui.selectedUnit.getSimulationUnit(), this.ui.localPlayer.getId(), orderId, false,
 						noTargetReceiver);
-				if (noTargetReceiver.isTargetable() && !abilityToUse.needsTargetFromCommandCard(orderId)) {
+				if (shouldIssueImmediateOrder(abilityToUse, orderId, noTargetReceiver.isTargetable())) {
 					final boolean shiftDown = MeleeUIInput.isShiftDown();
 					this.ui.unitOrderListener.issueImmediateOrder(
 							this.ui.selectedUnit.getSimulationUnit().getHandleId(), abilityHandleId, orderId,
@@ -444,6 +444,11 @@ final class MeleeUICommands {
 			this.ui.war3MapViewer.getUiSounds().getSound("AutoCastButtonClick")
 					.play(this.ui.uiScene.audioContext, 0, 0, 0);
 		}
+	}
+
+	static boolean shouldIssueImmediateOrder(final CAbilityView ability, final int orderId,
+			final boolean noTargetable) {
+		return noTargetable && !ability.needsTargetFromCommandCard(orderId) && !ability.isTargetOrder(orderId);
 	}
 
 	/** Drops a command waiting for its target, as Cancel or a right click does. */

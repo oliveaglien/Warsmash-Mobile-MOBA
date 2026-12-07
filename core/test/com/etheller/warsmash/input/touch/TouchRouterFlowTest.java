@@ -25,6 +25,9 @@ class TouchRouterFlowTest {
 		PointKind kind = PointKind.GROUND;
 		boolean orderable = true;
 		boolean shiftButtonAtTouch;
+		boolean joystickPending;
+		boolean captureJoystickOnMove;
+		boolean joystickCaptured;
 
 		private static String name(final int button) {
 			return button == Input.Buttons.LEFT ? "L" : button == Input.Buttons.RIGHT ? "R"
@@ -80,6 +83,23 @@ class TouchRouterFlowTest {
 		@Override
 		public boolean touchCancelled(final int screenX, final int screenY, final int pointer, final int button) {
 			return false;
+		}
+
+		@Override
+		public int mobileControlPointer(final int pointerId, final int action, final float x, final float y) {
+			if (!this.joystickPending) {
+				return MOBILE_CONTROL_IGNORED;
+			}
+			if (action == POINTER_DOWN) {
+				return MOBILE_CONTROL_PENDING;
+			}
+			if (action == POINTER_MOVE && this.captureJoystickOnMove) {
+				this.joystickCaptured = true;
+			}
+			if (this.joystickCaptured) {
+				return MOBILE_CONTROL_CAPTURED;
+			}
+			return MOBILE_CONTROL_PENDING;
 		}
 
 		@Override
@@ -225,6 +245,27 @@ class TouchRouterFlowTest {
 		finger(PointerEvent.Action.UP, 1250);
 		idle(2000);
 		assertEquals(List.of("downL", "upL", "downR", "upR"), this.screen.calls);
+	}
+
+	@Test
+	void pendingJoystickTouchDoesNotBecomeAWorldLongPressAndTapStillSelects() {
+		start(ControlScheme.TOUCH, TouchStyle.TAP_HOLD, PenButton.SHIFT);
+		this.screen.joystickPending = true;
+		finger(PointerEvent.Action.DOWN, 1000);
+		idle(1600);
+		finger(PointerEvent.Action.UP, 1650);
+		assertEquals(List.of("downL", "upL"), this.screen.calls);
+	}
+
+	@Test
+	void pendingJoystickDragTakesOverWithoutDispatchingAWorldTap() {
+		start(ControlScheme.TOUCH, TouchStyle.TAP_HOLD, PenButton.SHIFT);
+		this.screen.joystickPending = true;
+		this.screen.captureJoystickOnMove = true;
+		finger(PointerEvent.Action.DOWN, 1000);
+		send(PointerEvent.Tool.FINGER, PointerEvent.Action.MOVE, 140, 100, 0, 1050);
+		finger(PointerEvent.Action.UP, 1100);
+		assertTrue(this.screen.calls.isEmpty());
 	}
 
 	@Test

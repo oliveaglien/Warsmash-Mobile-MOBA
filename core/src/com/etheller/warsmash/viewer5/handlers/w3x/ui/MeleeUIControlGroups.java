@@ -582,7 +582,11 @@ final class MeleeUIControlGroups {
 		if (this.ui.isMobileLayout()) {
 			return null;
 		}
-		return getOrCreateControlGroupBar();
+		final ControlGroupBar bar = getOrCreateControlGroupBar();
+		if (bar != null) {
+			bar.useDefaultShiftBounds();
+		}
+		return bar;
 	}
 
 	private ControlGroupBar getOrCreateControlGroupBar() {
@@ -597,7 +601,14 @@ final class MeleeUIControlGroups {
 	}
 
 	ControlGroupBar getClassicHudShiftBar() {
-		return this.ui.mobile.classicHudShiftButtonAvailable() ? getOrCreateControlGroupBar() : null;
+		if (!this.ui.mobile.classicHudShiftButtonAvailable()) {
+			return null;
+		}
+		final ControlGroupBar bar = getOrCreateControlGroupBar();
+		if (bar != null) {
+			this.ui.mobile.configureClassicHudShiftButton(bar);
+		}
+		return bar;
 	}
 
 	public int touchOverlaySlotAt(final int screenX, final int screenY) {

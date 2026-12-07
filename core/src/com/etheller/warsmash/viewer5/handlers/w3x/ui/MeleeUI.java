@@ -1947,23 +1947,34 @@ public class MeleeUI implements CUnitStateListener, CommandButtonListener, Comma
 	}
 
 	@Override
-	public boolean mobileControlPointer(final int pointerId, final int action, final float x, final float y) {
+	public int mobileControlPointer(final int pointerId, final int action, final float x, final float y) {
 		switch (action) {
 		case com.etheller.warsmash.input.touch.TouchTarget.POINTER_DOWN:
-			return this.mobile.pointerDown(pointerId, x, y);
+			return mobileControlPointerResult(this.mobile.pointerDown(pointerId, x, y),
+					this.mobile.isJoystickCandidate(pointerId));
 		case com.etheller.warsmash.input.touch.TouchTarget.POINTER_MOVE: {
 			final boolean taken = this.mobile.pointerMoved(pointerId, x, y);
 			// The touch router drops the gesture it had begun for a touch the controls take over.
 			this.mobile.consumeTakeover();
-			return taken;
+			return mobileControlPointerResult(taken, this.mobile.isJoystickCandidate(pointerId));
 		}
-		case com.etheller.warsmash.input.touch.TouchTarget.POINTER_UP:
-			return this.mobile.pointerUp(pointerId, x, y, false);
-		case com.etheller.warsmash.input.touch.TouchTarget.POINTER_CANCEL:
-			return this.mobile.pointerUp(pointerId, x, y, true);
+		case com.etheller.warsmash.input.touch.TouchTarget.POINTER_UP: {
+			final boolean candidate = this.mobile.isJoystickCandidate(pointerId);
+			return mobileControlPointerResult(this.mobile.pointerUp(pointerId, x, y, false), candidate);
+		}
+		case com.etheller.warsmash.input.touch.TouchTarget.POINTER_CANCEL: {
+			final boolean candidate = this.mobile.isJoystickCandidate(pointerId);
+			return mobileControlPointerResult(this.mobile.pointerUp(pointerId, x, y, true), candidate);
+		}
 		default:
-			return false;
+			return com.etheller.warsmash.input.touch.TouchTarget.MOBILE_CONTROL_IGNORED;
 		}
+	}
+
+	private static int mobileControlPointerResult(final boolean captured, final boolean pending) {
+		return captured ? com.etheller.warsmash.input.touch.TouchTarget.MOBILE_CONTROL_CAPTURED
+				: pending ? com.etheller.warsmash.input.touch.TouchTarget.MOBILE_CONTROL_PENDING
+						: com.etheller.warsmash.input.touch.TouchTarget.MOBILE_CONTROL_IGNORED;
 	}
 
 	public void assignControlGroup(final int group, final boolean add) {

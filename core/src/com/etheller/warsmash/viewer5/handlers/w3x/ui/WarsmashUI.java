@@ -132,8 +132,8 @@ public interface WarsmashUI extends CommandErrorListener, WarsmashBaseUI {
 	int touchOverlaySlotAt(int screenX, int screenY);
 
 	/** See {@link com.etheller.warsmash.input.touch.TouchTarget#mobileControlPointer}. */
-	default boolean mobileControlPointer(final int pointerId, final int action, final float x, final float y) {
-		return false;
+	default int mobileControlPointer(final int pointerId, final int action, final float x, final float y) {
+		return com.etheller.warsmash.input.touch.TouchTarget.MOBILE_CONTROL_IGNORED;
 	}
 
 	void selectControlGroupSlot(int slot);

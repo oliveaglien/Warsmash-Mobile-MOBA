@@ -1,5 +1,7 @@
 package com.etheller.warsmash.input.touch;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.LongSupplier;
@@ -24,6 +26,8 @@ public final class TouchInputRouter {
 	private boolean shiftWasToggledAtDown;
 	/** The touches gesture recognition has had a DOWN for and not yet an UP or CANCEL. */
 	private final java.util.Set<Integer> recognizerPointers = new java.util.HashSet<>();
+	/** Joystick-area touches wait here so a hold cannot become a world long-press before the drag decision. */
+	private final Map<Integer, PointerEvent> pendingMobileControlPointers = new HashMap<>();
 
 	private final Queue<PointerEvent> events = new ConcurrentLinkedQueue<>();
 	private final GestureRecognizer recognizer;
@@ -134,6 +138,7 @@ public final class TouchInputRouter {
 			this.resetRequested = false;
 			this.events.clear();
 			this.recognizerPointers.clear();
+			this.pendingMobileControlPointers.clear();
 			this.shiftPointerId = -1;
 			VirtualModifiers.setShiftHeld(false);
 			VirtualModifiers.setShiftToggled(false);
@@ -195,9 +200,9 @@ public final class TouchInputRouter {
 	 * A finger that lands on the mobile controls (a joystick, a skill button) is theirs until it lifts and never reaches
 	 * gesture recognition, so other fingers keep giving taps and drags meanwhile.
 	 */
-	private static boolean handleMobileControlPointer(final PointerEvent event, final InputProcessor processor) {
+	private static int handleMobileControlPointer(final PointerEvent event, final InputProcessor processor) {
 		if (!(processor instanceof TouchTarget)) {
-			return false;
+			return TouchTarget.MOBILE_CONTROL_IGNORED;
 		}
 		final int action;
 		switch (event.action) {
@@ -214,9 +219,28 @@ public final class TouchInputRouter {
 			action = TouchTarget.POINTER_CANCEL;
 			break;
 		default:
-			return false;
+			return TouchTarget.MOBILE_CONTROL_IGNORED;
 		}
 		return ((TouchTarget) processor).mobileControlPointer(event.pointerId, action, event.x, event.y);
+	}
+
+	private boolean hasOtherRecognizerPointer(final int pointerId) {
+		for (final int activePointer : this.recognizerPointers) {
+			if (activePointer != pointerId) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private void replayPendingTap(final PointerEvent down, final PointerEvent up) {
+		if (down == null) {
+			return;
+		}
+		final PointerEvent replayedDown = new PointerEvent(down.pointerId, down.tool, PointerEvent.Action.DOWN, down.x,
+				down.y, down.buttons, down.pressure, down.touchMajor, down.scroll, up.timeMillis);
+		this.recognizer.onEvent(replayedDown);
+		this.recognizer.onEvent(up);
 	}
 
 	private static boolean isPen(final PointerEvent event) {
@@ -313,10 +337,35 @@ public final class TouchInputRouter {
 			}
 			break;
 		default:
-			if (!isPen(event) && handleMobileControlPointer(event, processor)) {
+			final int mobileControlResult = isPen(event) ? TouchTarget.MOBILE_CONTROL_IGNORED
+					: handleMobileControlPointer(event, processor);
+			final PointerEvent pendingDown = this.pendingMobileControlPointers.get(event.pointerId);
+			if ((mobileControlResult == TouchTarget.MOBILE_CONTROL_PENDING) || (pendingDown != null)) {
+				if (mobileControlResult == TouchTarget.MOBILE_CONTROL_CAPTURED) {
+					this.pendingMobileControlPointers.remove(event.pointerId);
+				}
+				else if (event.action == PointerEvent.Action.DOWN) {
+					this.pendingMobileControlPointers.put(event.pointerId, event);
+				}
+				else if (event.action == PointerEvent.Action.UP) {
+					this.pendingMobileControlPointers.remove(event.pointerId);
+					final boolean otherGestureActive = hasOtherRecognizerPointer(event.pointerId);
+					this.recognizerPointers.remove(event.pointerId);
+					if (!otherGestureActive) {
+						replayPendingTap(pendingDown, event);
+					}
+				}
+				else if (event.action == PointerEvent.Action.CANCEL) {
+					this.pendingMobileControlPointers.remove(event.pointerId);
+					this.recognizerPointers.remove(event.pointerId);
+				}
+				if (mobileControlResult != TouchTarget.MOBILE_CONTROL_CAPTURED) {
+					break;
+				}
+			}
+			if (mobileControlResult == TouchTarget.MOBILE_CONTROL_CAPTURED) {
 				if (this.recognizerPointers.remove(event.pointerId)) {
-					// The mobile controls took over a touch the gestures had begun (a swipe that pans the camera):
-					// the gesture is dropped.
+					// The mobile controls took over a touch the gestures had begun; the gesture is dropped.
 					this.recognizer.onEvent(new PointerEvent(event.pointerId, event.tool, PointerEvent.Action.CANCEL,
 							event.x, event.y, 0, 0, 0, 0, this.clock.getAsLong()));
 				}

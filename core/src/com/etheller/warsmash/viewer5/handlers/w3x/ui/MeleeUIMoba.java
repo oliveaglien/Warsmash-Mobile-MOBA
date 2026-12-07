@@ -35,6 +35,7 @@ import com.etheller.warsmash.viewer5.handlers.w3x.simulation.util.CWidgetAbility
  */
 final class MeleeUIMoba {
 	private static final int ITEM_KEYS = 6;
+	private static final float MOBILE_FOLLOW_SMOOTHING_SECONDS = 0.08f;
 
 	/** Q, W, E, R, T: the first to fifth skill; -1 for any other key. */
 	private static int skillIndex(final int keycode) {
@@ -113,6 +114,7 @@ final class MeleeUIMoba {
 		final RenderUnit heroRender = hero == null ? null : this.ui.war3MapViewer.getRenderPeer(hero);
 		final RenderUnit followed = (this.followUnit != null) ? this.followUnit : heroRender;
 		if ((followed != null) && (this.locked || this.spaceHeld)) {
+			cameraManager.setTargetControllerRenderSmoothingSeconds(MOBILE_FOLLOW_SMOOTHING_SECONDS);
 			if (cameraManager.getTargetControllerUnit() != followed) {
 				cameraManager.setTargetController(followed, this.aimPanX, this.aimPanY, false);
 			}
@@ -122,6 +124,7 @@ final class MeleeUIMoba {
 			this.followed = followed;
 		}
 		else if (this.followed != null) {
+			cameraManager.setTargetControllerRenderSmoothingSeconds(0);
 			if (cameraManager.getTargetControllerUnit() == this.followed) {
 				cameraManager.setTargetController(null, 0, 0, false);
 			}

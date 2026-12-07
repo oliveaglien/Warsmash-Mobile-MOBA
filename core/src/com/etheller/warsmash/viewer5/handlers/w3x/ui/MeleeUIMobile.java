@@ -86,11 +86,12 @@ final class MeleeUIMobile {
 	/** A new walk order when the stick turned this much, or at the latest after the longer time. */
 	private static final float REORDER_ANGLE_COS = (float) Math.cos(Math.toRadians(12));
 	private static final long REORDER_MIN_NANOS = 120_000_000L;
-	private static final long REORDER_MAX_NANOS = 350_000_000L;
+	private static final long REORDER_MAX_NANOS = 600_000_000L;
+	private static final float WALK_DIRECTION_SMOOTHING_SECONDS = 0.055f;
 	/** How far ahead of the hero a walk order points, in screen size units. */
 	private static final float WALK_REACH = 0.35f;
 	/** How far ahead of the walking unit, in the world, a walk order points. */
-	private static final float WALK_WORLD_REACH = 500f;
+	private static final float WALK_WORLD_REACH = 800f;
 	/** How much of an aimed skill's reach the camera leans toward, and how fast it gets there. */
 	private static final float AIM_PAN_SHARE = 0.55f;
 	private static final float AIM_PAN_RATE = 7f;
@@ -208,7 +209,8 @@ final class MeleeUIMobile {
 		SETTINGS(RIGHT, TOP, 0.08f, 0.22f, 0.08f, 0.08f, true),
 		COURIER(RIGHT, TOP, 0.21f, 0.26f, 0.08f, 0.08f, true),
 		PING(LEFT, TOP, 0.12f, 0.37f, 0.07f, 0.07f, true),
-		CHAT(LEFT, TOP, 0.21f, 0.37f, 0.07f, 0.07f, true);
+		CHAT(LEFT, TOP, 0.21f, 0.37f, 0.07f, 0.07f, true),
+		SHIFT(RIGHT, TOP, 0.07f, 0.16f, 0.13f, 0.075f, false);
 
 		final int anchorX;
 		final int anchorY;
@@ -340,6 +342,10 @@ final class MeleeUIMobile {
 	private int swipeCandidate = Integer.MIN_VALUE;
 	private float swipeStartX;
 	private float swipeStartY;
+	private int joyCandidatePointer = Integer.MIN_VALUE;
+	private float joyCandidateStartX;
+	private float joyCandidateStartY;
+	private boolean joyCandidateOverrideUi;
 	private int mobileChatPointer = Integer.MIN_VALUE;
 	private int hudTogglePointer = Integer.MIN_VALUE;
 	private long hudToggleDownAt;
@@ -392,6 +398,7 @@ final class MeleeUIMobile {
 	private final MobileAimShape aimShape = new MobileAimShape();
 	private CAbility aimAbility;
 	private int aimOrderId;
+	private boolean aimDescriptionFailed;
 	private CUnit aimTarget;
 	private final float[] aimWorld = new float[2];
 	private boolean aimWorldValid;
@@ -418,6 +425,9 @@ final class MeleeUIMobile {
 	private float lastWalkDirX;
 	private float lastWalkDirY;
 	private long lastWalkOrderAt;
+	private float filteredWalkDirX;
+	private float filteredWalkDirY;
+	private long walkDirectionSampleAt;
 	/** When the joystick began to be held pushed while the hero was busy; 0 when it is not. */
 	private long busySince;
 	/** The attack button was pressed and the hero has not landed that attack yet: the joystick waits for it. */
@@ -724,6 +734,27 @@ final class MeleeUIMobile {
 		return clamp(defaultControlCenterY(Control.BARS, height, unit), halfHeight, height - halfHeight);
 	}
 
+	static float defaultShiftCenterX(final float width, final float unit) {
+		return defaultControlCenterX(Control.SHIFT, width, unit);
+	}
+
+	static float defaultShiftCenterY(final float height, final float unit) {
+		return defaultControlCenterY(Control.SHIFT, height, unit);
+	}
+
+	static boolean joystickDragExceedsSlop(final float startX, final float startY, final float x, final float y,
+			final float slop) {
+		final float dx = x - startX;
+		final float dy = y - startY;
+		return ((dx * dx) + (dy * dy)) >= (slop * slop);
+	}
+
+	void configureClassicHudShiftButton(final ControlGroupBar bar) {
+		layout();
+		final int shift = Control.SHIFT.ordinal();
+		bar.setShiftScreenBounds(this.cx[shift], this.cy[shift], this.cw[shift], this.ch[shift], this.layoutHeight);
+	}
+
 	private void beginControlLayoutEditor() {
 		layout();
 		loadControlLayoutValues();
@@ -742,6 +773,7 @@ final class MeleeUIMobile {
 		this.editorPointer = Integer.MIN_VALUE;
 		this.editorPointerTarget = EDITOR_TARGET_NONE;
 		this.editorPointerAction = EDITOR_ACTION_NONE;
+		this.joyCandidatePointer = Integer.MIN_VALUE;
 		this.editorIgnoredPointers.clear();
 		this.classicHudMode = false;
 		this.editingControlLayout = true;
@@ -860,7 +892,12 @@ final class MeleeUIMobile {
 			return insideJoystickZone;
 		}
 		return shouldCaptureClassicHudJoystick(insideJoystickZone,
-				this.ui.isOverClickableUi((int) x, this.layoutHeight - (int) y));
+				overJoystickBlockingUi((int) x, this.layoutHeight - (int) y));
+	}
+
+	private boolean overJoystickBlockingUi(final int screenX, final int screenYDown) {
+		return this.ui.isOverClickableUi(screenX, screenYDown)
+				|| (this.ui.groups.touchOverlaySlotAt(screenX, screenYDown) >= 0);
 	}
 
 	private float editorToolbarWidth() {
@@ -1026,8 +1063,12 @@ final class MeleeUIMobile {
 				return true;
 			}
 			if (classicHudJoystickAvailable() && (this.joyPointer == Integer.MIN_VALUE)
+					&& (this.joyCandidatePointer == Integer.MIN_VALUE)
 					&& joystickTouchStartsAt(screenX, this.layoutHeight - screenYDown, true)) {
-				return startJoystick(pointer, screenX, this.layoutHeight - screenYDown, true);
+				this.joyCandidatePointer = pointer;
+				this.joyCandidateStartX = screenX;
+				this.joyCandidateStartY = this.layoutHeight - screenYDown;
+				this.joyCandidateOverrideUi = true;
 			}
 			return false;
 		}
@@ -1137,20 +1178,25 @@ final class MeleeUIMobile {
 			this.swipeStartX = x;
 			this.swipeStartY = y;
 		}
-		if ((this.joyPointer == Integer.MIN_VALUE) && joystickTouchStartsAt(x, y, false)
-				&& !this.ui.isOverClickableUi((int) screenX, (int) screenYDown)) {
-			return startJoystick(pointer, x, y, false);
+		if ((this.joyPointer == Integer.MIN_VALUE) && (this.joyCandidatePointer == Integer.MIN_VALUE)
+				&& joystickTouchStartsAt(x, y, false)
+				&& !overJoystickBlockingUi((int) screenX, (int) screenYDown)) {
+			this.joyCandidatePointer = pointer;
+			this.joyCandidateStartX = x;
+			this.joyCandidateStartY = y;
+			this.joyCandidateOverrideUi = false;
 		}
 		return false;
 	}
 
 	private boolean startJoystick(final int pointer, final float x, final float y, final boolean overrideUi) {
-		if (!overrideUi && this.ui.isOverClickableUi((int) x, this.layoutHeight - (int) y)) {
+		if (!overrideUi && overJoystickBlockingUi((int) x, this.layoutHeight - (int) y)) {
 			return false;
 		}
 		this.joyPointer = pointer;
 		this.walking = false;
 		this.busySince = 0;
+		this.walkDirectionSampleAt = 0;
 		if (GameOptions.get().isFloatingJoystick()) {
 			this.joyBaseX = x;
 			this.joyBaseY = y;
@@ -1159,6 +1205,10 @@ final class MeleeUIMobile {
 		}
 		moveKnob(x, y);
 		return true;
+	}
+
+	boolean isJoystickCandidate(final int pointer) {
+		return pointer == this.joyCandidatePointer;
 	}
 
 	private void moveKnob(final float x, final float y) {
@@ -1269,6 +1319,22 @@ final class MeleeUIMobile {
 			this.tookOver = true;
 			return true;
 		}
+		if (pointer == this.joyCandidatePointer) {
+			if (!joystickDragExceedsSlop(this.joyCandidateStartX, this.joyCandidateStartY, x, y,
+					SWIPE_SLOP * this.unit)) {
+				return false;
+			}
+			final float startX = this.joyCandidateStartX;
+			final float startY = this.joyCandidateStartY;
+			final boolean overrideUi = this.joyCandidateOverrideUi;
+			this.joyCandidatePointer = Integer.MIN_VALUE;
+			if (!startJoystick(pointer, startX, startY, overrideUi)) {
+				return false;
+			}
+			moveKnob(x, y);
+			this.tookOver = true;
+			return true;
+		}
 		if (pointer == this.joyPointer) {
 			moveKnob(x, y);
 			return true;
@@ -1358,6 +1424,10 @@ final class MeleeUIMobile {
 		if (this.shop.owns(pointer)) {
 			this.shop.release(pointer, this.layoutHeight - screenYDown);
 			return true;
+		}
+		if (pointer == this.joyCandidatePointer) {
+			this.joyCandidatePointer = Integer.MIN_VALUE;
+			return false;
 		}
 		if (pointer == this.lookPointer) {
 			this.lookPointer = Integer.MIN_VALUE;
@@ -1488,24 +1558,32 @@ final class MeleeUIMobile {
 			}
 			// A skill that needs a target waits for it: an aimed one gets the point aimed at, a tapped one the next
 			// tap on the map.
-			if ((aim != null) && (this.ui.activeCommand != null)) {
+			if (this.aimDescriptionFailed && (this.ui.activeCommand != null)) {
+				refuseAimCast();
+			}
+			else if ((aim != null) && (this.ui.activeCommand != null)) {
 				if ((this.aimAbility != null) && this.aimShape.isAimed()) {
 					updateAimWorld();
 					if (this.aimShape.shape == MobileAimShape.Shape.UNIT) {
 						if (this.aimTarget != null) {
 							if (!this.moba.castAtUnit(this.aimTarget)) {
-								castAtWorld(this.aimTarget.getX(), this.aimTarget.getY());
+								refuseAimCast();
 							}
 						}
 						else {
-							// Nothing it can be cast on near the aim: nothing is cast.
-							this.ui.commands.cancelActiveCommand();
-							MobileButtonFeel.refuse();
-							this.spellPending = false;
+							refuseAimCast();
+						}
+					}
+					else if ((this.aimShape.shape == MobileAimShape.Shape.FLEX) && (this.aimTarget != null)) {
+						if (!this.moba.castAtUnit(this.aimTarget)) {
+							refuseAimCast();
 						}
 					}
 					else if (this.aimWorldValid) {
 						castAtWorld(this.aimWorld[0], this.aimWorld[1]);
+					}
+					else {
+						refuseAimCast();
 					}
 				}
 				else {
@@ -1522,14 +1600,18 @@ final class MeleeUIMobile {
 					// reach, cancel targeting instead of leaving the skills disabled behind Cancel.
 					final CUnit target = quickTarget();
 					if (target != null) {
-						if ((this.aimShape.shape != MobileAimShape.Shape.UNIT) || !this.moba.castAtUnit(target)) {
+						if ((this.aimShape.shape == MobileAimShape.Shape.UNIT)
+								|| (this.aimShape.shape == MobileAimShape.Shape.FLEX)) {
+							if (!this.moba.castAtUnit(target)) {
+								refuseAimCast();
+							}
+						}
+						else {
 							castAtWorld(target.getX(), target.getY());
 						}
 					}
 					else {
-						this.ui.commands.cancelActiveCommand();
-						MobileButtonFeel.refuse();
-						this.spellPending = false;
+						refuseAimCast();
 					}
 				}
 				else if (kind != Kind.ITEM) {
@@ -1802,6 +1884,11 @@ final class MeleeUIMobile {
 		final float length = (float) Math.sqrt((dx * dx) + (dy * dy));
 		if (length < (WALK_DEAD_ZONE * reach)) {
 			this.busySince = 0;
+			this.walkDirectionSampleAt = 0;
+			if (this.walking) {
+				this.walking = false;
+				stopWalking();
+			}
 			return;
 		}
 		boolean force = false;
@@ -1823,18 +1910,40 @@ final class MeleeUIMobile {
 			this.attackPending = false;
 		}
 		this.busySince = 0;
-		final float dirX = dx / length;
-		final float dirY = dy / length;
+		final float rawDirX = dx / length;
+		final float rawDirY = dy / length;
+		final float dirX;
+		final float dirY;
+		if (!this.walking || (this.walkDirectionSampleAt == 0)) {
+			dirX = rawDirX;
+			dirY = rawDirY;
+		}
+		else {
+			final float delta = Math.min(0.1f, Math.max(0f, (now - this.walkDirectionSampleAt) / 1_000_000_000f));
+			final float alpha = 1f - (float) StrictMath.exp(-delta / WALK_DIRECTION_SMOOTHING_SECONDS);
+			this.filteredWalkDirX += (rawDirX - this.filteredWalkDirX) * alpha;
+			this.filteredWalkDirY += (rawDirY - this.filteredWalkDirY) * alpha;
+			final float filteredLength = (float) Math.sqrt((this.filteredWalkDirX * this.filteredWalkDirX)
+					+ (this.filteredWalkDirY * this.filteredWalkDirY));
+			if (filteredLength > 1e-4f) {
+				this.filteredWalkDirX /= filteredLength;
+				this.filteredWalkDirY /= filteredLength;
+			}
+			dirX = this.filteredWalkDirX;
+			dirY = this.filteredWalkDirY;
+		}
+		this.filteredWalkDirX = dirX;
+		this.filteredWalkDirY = dirY;
+		this.walkDirectionSampleAt = now;
 		final long since = now - this.lastWalkOrderAt;
-		final boolean turned = ((dirX * this.lastWalkDirX) + (dirY * this.lastWalkDirY)) < REORDER_ANGLE_COS;
-		if (!force && this.walking && (since < REORDER_MAX_NANOS) && (!turned || (since < REORDER_MIN_NANOS))) {
+		if (!shouldIssueWalkOrder(this.walking, since, dirX, dirY, this.lastWalkDirX, this.lastWalkDirY, force)) {
 			return;
 		}
 		if (hero == null) {
 			return;
 		}
 		// The stick's direction on the screen, turned into one on the ground (the camera may look along any way).
-		if (!screenDirectionOnGround(dirX, dirY, this.aimDir)) {
+		if (!screenDirectionOnGround(hero, dirX, dirY, this.aimDir)) {
 			return;
 		}
 		final float worldDirX = this.aimDir[0];
@@ -1845,6 +1954,15 @@ final class MeleeUIMobile {
 			this.lastWalkDirY = dirY;
 			this.lastWalkOrderAt = now;
 		}
+	}
+
+	static boolean shouldIssueWalkOrder(final boolean walking, final long elapsedNanos, final float dirX,
+			final float dirY, final float lastDirX, final float lastDirY, final boolean force) {
+		if (force || !walking || (elapsedNanos >= REORDER_MAX_NANOS)) {
+			return true;
+		}
+		final boolean turned = ((dirX * lastDirX) + (dirY * lastDirY)) < REORDER_ANGLE_COS;
+		return turned && (elapsedNanos >= REORDER_MIN_NANOS);
 	}
 
 	/**
@@ -2266,7 +2384,7 @@ final class MeleeUIMobile {
 		this.attackAimValid = false;
 		this.dragTarget = null;
 		if ((unit == null) || !aimDrag(this.dragHeap)
-				|| !screenDirectionOnGround(this.dragHeap[0], this.dragHeap[1], this.aimDir)) {
+				|| !screenDirectionOnGround(unit, this.dragHeap[0], this.dragHeap[1], this.aimDir)) {
 			return;
 		}
 		final float reach = attackReach(unit);
@@ -2902,7 +3020,8 @@ final class MeleeUIMobile {
 			return null;
 		}
 		final float reach = (this.aimShape.range > 0 ? Math.min(this.aimShape.range, MAX_DRAG_AIM_RANGE) : 600) + 50;
-		if (this.aimShape.shape == MobileAimShape.Shape.UNIT) {
+		if ((this.aimShape.shape == MobileAimShape.Shape.UNIT)
+				|| (this.aimShape.shape == MobileAimShape.Shape.FLEX)) {
 			return pickTarget(caster, reach, this.aimAbility, this.aimOrderId);
 		}
 		// A point, an area or a line: aimed at an enemy.
@@ -4556,7 +4675,7 @@ final class MeleeUIMobile {
 			}
 			batch.setColor(0.7f, 0.92f, 1f, 0.7f);
 			groundDots(batch, caster.getX(), caster.getY(), toX, toY);
-			if (shape.shape == MobileAimShape.Shape.UNIT) {
+			if ((shape.shape == MobileAimShape.Shape.UNIT) || (shape.shape == MobileAimShape.Shape.FLEX)) {
 				if (this.aimTarget == null) {
 					// (A target found gets the lock-on mark.)
 					batch.setColor(0.7f, 0.7f, 0.7f, 0.7f);
@@ -4787,6 +4906,7 @@ final class MeleeUIMobile {
 	private void describeAim(final Kind kind, final int index) {
 		this.aimAbility = null;
 		this.aimOrderId = 0;
+		this.aimDescriptionFailed = false;
 		this.aimTarget = null;
 		this.aimWorldValid = false;
 		final CUnit caster = controlled();
@@ -4821,7 +4941,9 @@ final class MeleeUIMobile {
 					this.aimAbility, this.aimOrderId);
 		}
 		catch (final RuntimeException e) {
-			// An ability that cannot answer: aimed as before, by the drag alone.
+			Gdx.app.error("MeleeUIMobile", "Could not determine targeting mode for "
+					+ this.aimAbility.getClass().getName(), e);
+			this.aimDescriptionFailed = true;
 			this.aimAbility = null;
 		}
 	}
@@ -4866,7 +4988,7 @@ final class MeleeUIMobile {
 		if ((caster == null) || (this.aimAbility == null) || !aimDrag(this.dragHeap)) {
 			return;
 		}
-		if (!screenDirectionOnGround(this.dragHeap[0], this.dragHeap[1], this.aimDir)) {
+		if (!screenDirectionOnGround(caster, this.dragHeap[0], this.dragHeap[1], this.aimDir)) {
 			return;
 		}
 		final float rawReach = this.aimShape.range > 0 ? this.aimShape.range : 600;
@@ -4881,7 +5003,8 @@ final class MeleeUIMobile {
 		this.aimWorld[0] = caster.getX() + (this.aimDir[0] * distance);
 		this.aimWorld[1] = caster.getY() + (this.aimDir[1] * distance);
 		this.aimWorldValid = true;
-		if (this.aimShape.shape == MobileAimShape.Shape.UNIT) {
+		if ((this.aimShape.shape == MobileAimShape.Shape.UNIT)
+				|| (this.aimShape.shape == MobileAimShape.Shape.FLEX)) {
 			final CSimulation game = this.ui.war3MapViewer.simulation;
 			final int playerIndex = this.ui.localPlayer.getId();
 			final float reachSquared = (reach + 100) * (reach + 100);
@@ -4907,14 +5030,20 @@ final class MeleeUIMobile {
 		}
 	}
 
-	/** A direction on the screen as one on the ground, from the middle of the screen; false when it has none. */
-	private boolean screenDirectionOnGround(final float screenDirX, final float screenDirY, final float[] out) {
+	/** A direction on the screen as one on the ground, at the driven unit's screen position. */
+	private boolean screenDirectionOnGround(final CUnit hero, final float screenDirX, final float screenDirY,
+			final float[] out) {
 		final float ahead = WALK_REACH * this.unit;
-		final float middleX = this.layoutWidth / 2f;
-		final float middleY = this.layoutHeight / 2f;
+		final RenderUnit render = this.ui.war3MapViewer.getRenderPeer(hero);
+		this.worldHeap[0] = hero.getX();
+		this.worldHeap[1] = hero.getY();
+		this.worldHeap[2] = render == null ? 0 : render.getZ();
+		this.ui.worldToScreen(this.worldHeap, this.screenHeap);
+		final float unitScreenX = this.screenHeap[0];
+		final float unitScreenY = this.screenHeap[1];
 		final float planeZ = this.ui.getCameraManager().target.z;
-		if (!screenPointOnPlane(middleX, middleY, planeZ, this.planeFrom)
-				|| !screenPointOnPlane(middleX + (screenDirX * ahead), middleY + (screenDirY * ahead), planeZ,
+		if (!screenPointOnPlane(unitScreenX, unitScreenY, planeZ, this.planeFrom)
+				|| !screenPointOnPlane(unitScreenX + (screenDirX * ahead), unitScreenY + (screenDirY * ahead), planeZ,
 						this.planeTo)) {
 			return false;
 		}
@@ -4931,14 +5060,15 @@ final class MeleeUIMobile {
 
 	/** Gives the waiting skill a point (or the unit standing there) in the world, as a tap there would. */
 	private void castAtWorld(final float x, final float y) {
-		if (this.moba.castAtWorldPoint(x, y)) {
-			return;
+		if (!this.moba.castAtWorldPoint(x, y)) {
+			refuseAimCast();
 		}
-		this.worldHeap[0] = x;
-		this.worldHeap[1] = y;
-		this.worldHeap[2] = this.ui.war3MapViewer.terrain.getGroundHeight(x, y);
-		this.ui.worldToScreen(this.worldHeap, this.screenHeap);
-		this.moba.castAt(Math.round(this.screenHeap[0]), Math.round(this.screenHeap[1]));
+	}
+
+	private void refuseAimCast() {
+		this.ui.commands.cancelActiveCommand();
+		MobileButtonFeel.refuse();
+		this.spellPending = false;
 	}
 
 	/** A learned passive skill: nothing to press, so its icon is greyed out under a flat, dim ring. */
